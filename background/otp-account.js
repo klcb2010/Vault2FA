@@ -12,7 +12,7 @@ async function getAccountSecretFingerprint(account){
 async function getOtpAuthUriSecretFingerprint(uri){
   try {
     const parsed = new URL(String(uri || '').trim());
-    const secret = String(parsed.searchParams.get('secret') || '').toUpperCase().replace(/\\s+/g, '');
+    const secret = String(parsed.searchParams.get('secret') || '').toUpperCase().replace(/\s+/g, '');
     if(!secret) return null;
     const bytes = new TextEncoder().encode(secret);
     const digest = await crypto.subtle.digest('SHA-256', bytes);
