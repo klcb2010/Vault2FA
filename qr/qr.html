@@ -20,6 +20,14 @@
   .dz-title{font-size:16px;font-weight:600;margin-bottom:6px;}
   .dz-sub{font-size:13px;color:var(--muted);}
   .status{font-size:13px;color:var(--muted);text-align:center;min-height:20px;}
+  .unlock-panel{display:none;background:rgba(88,166,255,0.08);border:1px solid rgba(88,166,255,0.28);border-radius:10px;padding:18px;gap:12px;}
+  .unlock-panel.show{display:flex;flex-direction:column;}
+  .unlock-title{font-size:15px;font-weight:600;text-align:center;}
+  .unlock-hint{font-size:13px;color:var(--muted);text-align:center;line-height:1.5;}
+  .unlock-input{width:100%;border:1px solid var(--border);border-radius:8px;background:var(--bg);color:var(--text);padding:11px 12px;font:inherit;outline:none;}
+  .unlock-input:focus{border-color:var(--accent);}
+  .unlock-btn{border:0;border-radius:8px;background:var(--accent);color:#fff;padding:11px 14px;font:600 14px inherit;cursor:pointer;}
+  .unlock-btn:disabled{opacity:.6;cursor:wait;}
   .result{background:rgba(63,185,80,0.1);border:1px solid rgba(63,185,80,0.3);border-radius:8px;padding:20px;text-align:center;display:none;flex-direction:column;gap:8px;}
   .result.show{display:flex;}
   .result-icon{font-size:36px;}
@@ -41,6 +49,12 @@
       <input type="file" id="fileInput" accept="image/*"/>
     </div>
     <div class="status" id="status">Waiting for a QR code image&hellip;</div>
+    <div class="unlock-panel" id="unlockPanel">
+      <div class="unlock-title" id="unlockTitle">Vault is locked</div>
+      <div class="unlock-hint" id="unlockHint">Unlock the vault to continue importing this QR code. The scanned code will be kept here.</div>
+      <input class="unlock-input" id="unlockPassphrase" type="password" autocomplete="current-password" placeholder="Vault passphrase" />
+      <button class="unlock-btn" id="unlockButton" type="button">Unlock and import</button>
+    </div>
     <div class="result" id="result">
       <div class="result-icon">&#x2705;</div>
       <div class="result-name" id="resultName"></div>
