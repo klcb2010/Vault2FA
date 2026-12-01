@@ -8,6 +8,14 @@ async function getOtpAuthUriForAccountResponse(accountIdRaw){
   const account = accounts.find(item => String(item && item.id || '') === accountId);
   if(!account) throw new Error('Account was not found.');
   const uri = buildOtpAuthUriForAccount(account);
+  await appendDebugInfo('QR export secret integrity diagnostic', {
+    accountId,
+    secretFingerprint: await getAccountSecretFingerprint(account),
+    type: account.type === 'hotp' ? 'hotp' : 'totp',
+    algorithm: String(account.algorithm || 'SHA1'),
+    digits: Number(account.digits || 6),
+    period: account.period != null ? Number(account.period) : 30,
+  });
   await touchVaultActivity();
   await appendDebugInfo('QR export URI generated', {
     accountId,
