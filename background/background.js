@@ -397,6 +397,11 @@ browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
         sendResponse({ success: true, text: await getDebugLogText() });
         return;
       }
+      case 'clearDebugLog': {
+        await browser.storage.local.remove('debugInfoLog');
+        sendResponse({ success: true });
+        return;
+      }
       case 'getVaultStatus': {
         sendResponse(await getVaultStatus());
         return;
