@@ -10,6 +10,7 @@ importScripts(
   '../third-party/otpauth.min.js',
   '../locales/i18n.js',
   'debug.js',
+  'clock-sync.js',
   'storage-vault.js',
   '../migration/google.js',
   'otp-account.js',
