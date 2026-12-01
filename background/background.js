@@ -127,8 +127,35 @@ browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
         const parsed = parseAccountsForImportData(message.payload || '');
         if(!parsed.accounts.length) throw new Error('No QR code data was found.');
         const existing = await getLocalAccounts();
+        const importedDiagnostics = await Promise.all(parsed.accounts.map(async account => ({
+          id: String(account.id || ''),
+          issuer: String(account.issuer || ''),
+          label: String(account.label || ''),
+          type: account.type === 'hotp' ? 'hotp' : 'totp',
+          algorithm: String(account.algorithm || 'SHA1'),
+          digits: Number(account.digits || 6),
+          period: account.period != null ? Number(account.period) : 30,
+          secretFingerprint: await getAccountSecretFingerprint(account),
+        })));
         const merged = existing.concat(parsed.accounts);
         await setLocalAccounts(merged);
+        const persisted = await getLocalAccounts();
+        const persistedDiagnostics = await Promise.all(parsed.accounts.map(async account => {
+          const stored = persisted.find(item => String(item.id) === String(account.id));
+          return {
+            id: String(account.id || ''),
+            foundAfterSave: !!stored,
+            secretFingerprint: stored ? await getAccountSecretFingerprint(stored) : null,
+          };
+        }));
+        await appendDebugInfo('QR import secret integrity diagnostic', {
+          imported: importedDiagnostics,
+          persisted: persistedDiagnostics,
+          fingerprintsMatch: importedDiagnostics.every((item, index) =>
+            item.secretFingerprint === persistedDiagnostics[index].secretFingerprint &&
+            persistedDiagnostics[index].foundAfterSave
+          ),
+        });
         await touchVaultActivity();
         const sync = { queued: true };
         await appendDebugInfo('addAccountsFromQrPayload stored successfully', {
