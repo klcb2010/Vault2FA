@@ -1318,7 +1318,7 @@ function updateSyncBadgeFromResponse(resp){
 }
 
 function updateDebugUi(){
-  const shouldShow = debugState.enabled || debugUiUnlocked;
+  const shouldShow = true;
   byId('settingDebugMenuItem').style.display = shouldShow ? 'flex' : 'none';
   byId('debugPanel').style.display = shouldShow ? 'block' : 'none';
   byId('debugEnabled').checked = !!debugState.enabled;
