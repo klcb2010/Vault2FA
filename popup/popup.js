@@ -137,6 +137,10 @@ const POPUP_FALLBACK = {
   "debugEnableText": "Enable debug mode",
   "debugHint": "When enabled, info logs are stored locally and can be downloaded as a .txt file.",
   "debugDownloadBtn": "Download Debug Log",
+  "debugCopyBtn": "复制全部日志",
+  "debugClearBtn": "清空日志",
+  "debugCopiedToast": "日志已复制到剪贴板",
+  "debugClearedToast": "日志已清空",
   "debugUnlockedToast": "Debug switch unlocked",
   "debugModeOn": "Debug mode enabled",
   "debugModeOff": "Debug mode disabled",
@@ -261,7 +265,7 @@ const STATIC_TEXT_MAP = {
   vaultTimerEnableText: 'vaultTimerEnableText', vaultTimerEnableHint: 'vaultTimerEnableHint', labelVaultTimerPeriod: 'labelVaultTimerPeriod',
   btnApplyVault: 'applyVaultBtn', btnLockVault: 'lockVaultBtn',
   vaultLockedPill: 'vaultLockedPill', btnAdd: 'addAccount', debugEnableText: 'debugEnableText',
-  debugHint: 'debugHint', btnDownloadDebug: 'debugDownloadBtn'
+  debugHint: 'debugHint', btnDownloadDebug: 'debugDownloadBtn', btnCopyDebug: 'debugCopyBtn', btnClearDebug: 'debugClearBtn'
 };
 
 const PAL = ['#58a6ff','#3fb950','#d29922','#f78166','#bc8cff','#39c5cf','#ff7b72','#79c0ff'];
@@ -2233,6 +2237,36 @@ byId('debugEnabled').addEventListener('change', async () => {
     toast(debugState.enabled ? t('debugModeOn') : t('debugModeOff'));
   } catch(err){
     byId('debugEnabled').checked = !!debugState.enabled;
+    errEl.textContent = err.message;
+    errEl.style.display = 'block';
+  }
+});
+
+byId('btnCopyDebug').addEventListener('click', async () => {
+  const errEl = byId('debugErr');
+  errEl.style.display = 'none';
+  try {
+    const resp = await sendMessage({ action:'getDebugLogText' });
+    const logText = String((resp && resp.text) || '');
+    if(!logText){
+      toast(t('debugLogEmpty'));
+      return;
+    }
+    await navigator.clipboard.writeText(logText);
+    toast(t('debugCopiedToast'));
+  } catch(err){
+    errEl.textContent = err.message;
+    errEl.style.display = 'block';
+  }
+});
+
+byId('btnClearDebug').addEventListener('click', async () => {
+  const errEl = byId('debugErr');
+  errEl.style.display = 'none';
+  try {
+    await sendMessage({ action:'clearDebugLog' });
+    toast(t('debugClearedToast'));
+  } catch(err){
     errEl.textContent = err.message;
     errEl.style.display = 'block';
   }
