@@ -5,7 +5,9 @@
 // Load the last known offset before allowing any code-generation request.
 const OTP_CLOCK_OFFSET_KEY = 'otpClockOffsetSeconds';
 const OTP_CLOCK_SYNC_ALARM = 'vault2fa-clock-sync';
+const OTP_CLOCK_SYNC_INTERVAL_MS = 6 * 60 * 60 * 1000;
 let otpClockOffsetSeconds = 0;
+let otpClockLastSyncedAt = 0;
 
 function getOtpClockOffsetSeconds(){
   return Number.isFinite(otpClockOffsetSeconds) ? otpClockOffsetSeconds : 0;
@@ -18,6 +20,8 @@ async function loadStoredOtpClockOffset(){
       'otpClockLastSyncedAt',
     ]);
     const rawOffset = stored && stored[OTP_CLOCK_OFFSET_KEY];
+    const rawLastSyncedAt = stored && stored.otpClockLastSyncedAt;
+    otpClockLastSyncedAt = Number.isFinite(Number(rawLastSyncedAt)) ? Number(rawLastSyncedAt) : 0;
     const savedOffset = rawOffset == null || rawOffset === '' ? 0 : Number(rawOffset);
     otpClockOffsetSeconds = Number.isFinite(savedOffset) ? savedOffset : 0;
   } catch (error) {
@@ -90,6 +94,7 @@ async function syncOtpClockWithGoogle(){
       [OTP_CLOCK_OFFSET_KEY]: offset,
       otpClockLastSyncedAt: responseReceivedAt,
     });
+    otpClockLastSyncedAt = responseReceivedAt;
     if(typeof appendDebugInfo === 'function'){
       await appendDebugInfo('TOTP clock synchronization completed', {
         ...diagnostic,
@@ -116,6 +121,18 @@ async function syncOtpClockWithGoogle(){
 
 async function initializeOtpClockSync(){
   await otpClockOffsetReady;
+  const elapsedSinceSync = Date.now() - otpClockLastSyncedAt;
+  if(otpClockLastSyncedAt > 0 && elapsedSinceSync >= 0 && elapsedSinceSync < OTP_CLOCK_SYNC_INTERVAL_MS){
+    if(typeof appendDebugInfo === 'function'){
+      await appendDebugInfo('TOTP clock startup synchronization skipped', {
+        reason: 'recently_synced',
+        storedOffsetSeconds: getOtpClockOffsetSeconds(),
+        lastSyncedAt: otpClockLastSyncedAt,
+        elapsedSinceSyncMs: elapsedSinceSync,
+      }).catch(() => {});
+    }
+    return { success: true, skipped: true, offset: getOtpClockOffsetSeconds() };
+  }
   try {
     return await syncOtpClockWithGoogle();
   } catch (_) {
