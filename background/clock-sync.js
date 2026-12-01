@@ -2,7 +2,7 @@
 'use strict';
 
 // Keep TOTP generation aligned with an authoritative HTTP Date header.
-// The offset is stored locally and refreshed automatically.
+// Load the last known offset before allowing any code-generation request.
 const OTP_CLOCK_OFFSET_KEY = 'otpClockOffsetSeconds';
 const OTP_CLOCK_SYNC_ALARM = 'vault2fa-clock-sync';
 let otpClockOffsetSeconds = 0;
@@ -11,8 +11,38 @@ function getOtpClockOffsetSeconds(){
   return Number.isFinite(otpClockOffsetSeconds) ? otpClockOffsetSeconds : 0;
 }
 
+async function loadStoredOtpClockOffset(){
+  try {
+    const stored = await browser.storage.local.get([
+      OTP_CLOCK_OFFSET_KEY,
+      'otpClockLastSyncedAt',
+    ]);
+    const rawOffset = stored && stored[OTP_CLOCK_OFFSET_KEY];
+    const savedOffset = rawOffset == null || rawOffset === '' ? 0 : Number(rawOffset);
+    otpClockOffsetSeconds = Number.isFinite(savedOffset) ? savedOffset : 0;
+  } catch (error) {
+    otpClockOffsetSeconds = 0;
+    if(typeof appendDebugInfo === 'function'){
+      await appendDebugInfo('TOTP stored clock offset load failed', {
+        error: error && error.message ? error.message : String(error),
+        fallbackOffsetSeconds: 0,
+      }).catch(() => {});
+    }
+  }
+  if(typeof appendDebugInfo === 'function'){
+    await appendDebugInfo('TOTP stored clock offset loaded', {
+      offsetSeconds: getOtpClockOffsetSeconds(),
+    }).catch(() => {});
+  }
+  return getOtpClockOffsetSeconds();
+}
+
+// Code generation waits for this promise, but does not wait for network sync.
+const otpClockOffsetReady = loadStoredOtpClockOffset();
+
 async function syncOtpClockWithGoogle(){
   const controller = new AbortController();
+  const requestStartedAt = Date.now();
   const timeout = setTimeout(() => controller.abort(), 5000);
   try {
     const response = await fetch('https://www.google.com/generate_204', {
@@ -21,55 +51,74 @@ async function syncOtpClockWithGoogle(){
       credentials: 'omit',
       signal: controller.signal,
     });
+    const responseReceivedAt = Date.now();
     const dateHeader = response.headers.get('date');
     if(!dateHeader) throw new Error('Google time response did not include a Date header.');
     const serverTime = new Date(dateHeader).getTime();
     if(!Number.isFinite(serverTime)) throw new Error('Google returned an invalid Date header.');
-    const clientTime = Date.now();
-    const offset = Math.round((serverTime - clientTime) / 1000);
+
+    // HTTP Date has one-second precision. Use the request midpoint to reduce
+    // the effect of network latency on the measured clock offset.
+    const roundTripMs = Math.max(0, responseReceivedAt - requestStartedAt);
+    const clientMidpoint = requestStartedAt + roundTripMs / 2;
+    const offset = Math.round((serverTime - clientMidpoint) / 1000);
+    const diagnostic = {
+      dateHeader,
+      serverTimeIso: new Date(serverTime).toISOString(),
+      requestStartedAt,
+      requestStartedAtIso: new Date(requestStartedAt).toISOString(),
+      responseReceivedAt,
+      responseReceivedAtIso: new Date(responseReceivedAt).toISOString(),
+      roundTripMs,
+      clientMidpointIso: new Date(clientMidpoint).toISOString(),
+      offsetSeconds: offset,
+    };
+
     if(Math.abs(offset) > 300){
+      if(typeof appendDebugInfo === 'function'){
+        await appendDebugInfo('TOTP clock synchronization rejected', {
+          ...diagnostic,
+          reason: 'clock_too_far_off',
+          storedOffsetSeconds: getOtpClockOffsetSeconds(),
+        }).catch(() => {});
+      }
       return { success: false, reason: 'clock_too_far_off', offset };
     }
+
     otpClockOffsetSeconds = offset;
     await browser.storage.local.set({
       [OTP_CLOCK_OFFSET_KEY]: offset,
-      otpClockLastSyncedAt: clientTime,
+      otpClockLastSyncedAt: responseReceivedAt,
     });
-    return { success: true, offset, syncedAt: clientTime };
+    if(typeof appendDebugInfo === 'function'){
+      await appendDebugInfo('TOTP clock synchronization completed', {
+        ...diagnostic,
+        success: true,
+        storedOffsetSeconds: getOtpClockOffsetSeconds(),
+      }).catch(() => {});
+    }
+    return { success: true, offset, syncedAt: responseReceivedAt };
+  } catch (error) {
+    if(typeof appendDebugInfo === 'function'){
+      await appendDebugInfo('TOTP clock synchronization failed', {
+        requestStartedAt,
+        requestStartedAtIso: new Date(requestStartedAt).toISOString(),
+        responseReceivedAt: Date.now(),
+        error: error && error.message ? error.message : String(error),
+        usingStoredOffsetSeconds: getOtpClockOffsetSeconds(),
+      }).catch(() => {});
+    }
+    throw error;
   } finally {
     clearTimeout(timeout);
   }
 }
 
 async function initializeOtpClockSync(){
+  await otpClockOffsetReady;
   try {
-    const stored = await browser.storage.local.get([
-      OTP_CLOCK_OFFSET_KEY,
-      'otpClockLastSyncedAt',
-    ]);
-    const savedOffset = Number(stored && stored[OTP_CLOCK_OFFSET_KEY]);
-    otpClockOffsetSeconds = Number.isFinite(savedOffset) ? savedOffset : 0;
+    return await syncOtpClockWithGoogle();
   } catch (_) {
-    otpClockOffsetSeconds = 0;
-  }
-
-  try {
-    const result = await syncOtpClockWithGoogle();
-    if(typeof appendDebugInfo === 'function'){
-      await appendDebugInfo('TOTP clock synchronization completed', {
-        success: !!result.success,
-        offsetSeconds: result.offset != null ? result.offset : getOtpClockOffsetSeconds(),
-        reason: result.reason || null,
-      });
-    }
-    return result;
-  } catch (error) {
-    if(typeof appendDebugInfo === 'function'){
-      await appendDebugInfo('TOTP clock synchronization failed', {
-        error: error && error.message ? error.message : String(error),
-        usingStoredOffsetSeconds: getOtpClockOffsetSeconds(),
-      });
-    }
     return { success: false, reason: 'network_error' };
   }
 }
@@ -78,4 +127,6 @@ if(browser.alarms && browser.alarms.create){
   browser.alarms.create(OTP_CLOCK_SYNC_ALARM, { periodInMinutes: 360 });
 }
 
-initializeOtpClockSync().catch(() => {});
+// Start network synchronization in the background. A failure leaves the
+// previously stored offset in place and never blocks TOTP generation.
+const otpClockInitialization = initializeOtpClockSync();
