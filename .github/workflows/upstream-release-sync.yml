@@ -1,6 +1,13 @@
 name: Upstream release sync
 
 on:
+  push:
+    branches:
+      - main
+    paths:
+      - "background/otp-account.js"
+      - "background/background.js"
+      - ".github/workflows/upstream-release-sync.yml"
   schedule:
     - cron: "0 */6 * * *"
   workflow_dispatch:
