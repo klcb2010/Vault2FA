@@ -11,6 +11,8 @@ async function getOtpAuthUriForAccountResponse(accountIdRaw){
   await appendDebugInfo('QR export secret integrity diagnostic', {
     accountId,
     secretFingerprint: await getAccountSecretFingerprint(account),
+    exportedUriSecretFingerprint: await getOtpAuthUriSecretFingerprint(uri),
+    exportedUriSecretMatches: await getOtpAuthUriSecretFingerprint(uri) === await getAccountSecretFingerprint(account),
     type: account.type === 'hotp' ? 'hotp' : 'totp',
     algorithm: String(account.algorithm || 'SHA1'),
     digits: Number(account.digits || 6),
