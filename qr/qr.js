@@ -6,6 +6,10 @@ const statusEl = document.getElementById('status');
 const resultEl = document.getElementById('result');
 const nameEl   = document.getElementById('resultName');
 const errEl    = document.getElementById('err');
+const unlockPanel = document.getElementById('unlockPanel');
+const unlockPassphrase = document.getElementById('unlockPassphrase');
+const unlockButton = document.getElementById('unlockButton');
+let pendingQrPayload = '';
 
 const QR_I18N = {};
 const DEFAULT_LOCALE_ID = window.Vault2FALocales ? window.Vault2FALocales.DEFAULT_LOCALE_ID : 'en-US';
@@ -28,6 +32,11 @@ const QR_FALLBACK = {
   loadingFromImage: 'Loading image from web page…',
   loadImageFail: 'Could not load the selected image: ',
   migrationAccountsAdded: 'Account imported from third-party source - you can close this tab.',
+  unlockTitle: 'Vault is locked',
+  unlockHint: 'Unlock the vault to continue importing this QR code. The scanned code will be kept here.',
+  unlockPlaceholder: 'Vault passphrase',
+  unlockButton: 'Unlock and import',
+  unlockRequired: 'Please enter your vault passphrase.',
 };
 let qrLang = DEFAULT_LOCALE_ID;
 let qrStatusBusy = false;
@@ -90,6 +99,10 @@ function applyQrI18n(){
   }
   document.getElementById('resultSub').textContent = qrt('resultSub');
   document.getElementById('qrHint').textContent = qrt('hint');
+  document.getElementById('unlockTitle').textContent = qrt('unlockTitle');
+  document.getElementById('unlockHint').textContent = qrt('unlockHint');
+  unlockPassphrase.placeholder = qrt('unlockPlaceholder');
+  unlockButton.textContent = qrt('unlockButton');
 }
 
 const qrLocaleReady = (async () => {
@@ -270,6 +283,90 @@ async function decodeQrText(file){
   return '';
 }
 
+async function importQrPayload(rawText){
+  const isStandardOtpAuthUri = rawText.startsWith('otpauth://');
+  const isNonOtpAuthQrPayload = !isStandardOtpAuthUri;
+  await debugInfo('QR -> background request', {
+    action: 'addAccountsFromQrPayload',
+    rawLength: rawText.length,
+    rawPreview: buildSafeQrPreview(rawText),
+  });
+  const resp = await browser.runtime.sendMessage({ action: 'addAccountsFromQrPayload', payload: rawText });
+  await debugInfo('QR <- background response', {
+    success: !!(resp && resp.success),
+    error: resp && resp.error ? toDebugEnglishMessage(String(resp.error)) : undefined,
+    code: resp && resp.code ? resp.code : undefined,
+    importedCount: resp && resp.importedCount,
+    failedCount: resp && resp.failedCount,
+    accounts: resp && Array.isArray(resp.accounts) ? resp.accounts.map(summarizeAccount) : [],
+    sync: resp && resp.sync ? resp.sync : undefined,
+  });
+  if(resp && resp.success === false && (resp.code === 'NEED_UNLOCK' || /Vault is locked/i.test(String(resp.error || '')))){
+    pendingQrPayload = rawText;
+    unlockPanel.classList.add('show');
+    unlockPassphrase.value = '';
+    showStatus('');
+    hideErr();
+    unlockPassphrase.focus();
+    await debugInfo('QR import paused until vault unlock', {
+      payloadRetained: true,
+      rawLength: rawText.length,
+    });
+    return false;
+  }
+  if(!resp || resp.success === false){
+    throw new Error((resp && resp.error) || 'Failed to add account.');
+  }
+  const addedAccounts = Array.isArray(resp.accounts) ? resp.accounts : [];
+  if(!addedAccounts.length) throw new Error(qrt('qrEmpty'));
+  const first = addedAccounts[0] || null;
+  const name = (isNonOtpAuthQrPayload || addedAccounts.length > 1)
+    ? qrtFmt('migrationAccountsAdded', { count: addedAccounts.length })
+    : ([first.issuer, first.label].filter(Boolean).join(' — ') || qrt('unknownAccount')) + qrt('addedSuffix');
+  pendingQrPayload = '';
+  unlockPanel.classList.remove('show');
+  nameEl.textContent = name;
+  resultEl.classList.add('show');
+  showStatus('');
+  hideErr();
+  return true;
+}
+
+async function unlockAndResumeImport(){
+  if(!pendingQrPayload) return;
+  const passphrase = String(unlockPassphrase.value || '');
+  if(!passphrase){
+    showErr(qrt('unlockRequired'));
+    unlockPassphrase.focus();
+    return;
+  }
+  unlockButton.disabled = true;
+  hideErr();
+  showStatus(qrt('scanning'));
+  try {
+    const unlocked = await browser.runtime.sendMessage({ action: 'unlockVault', passphrase });
+    if(!unlocked || unlocked.success === false){
+      throw new Error((unlocked && unlocked.error) || 'Vault unlock failed.');
+    }
+    await debugInfo('QR scanner vault unlocked; resuming pending import', {
+      pendingPayloadLength: pendingQrPayload.length,
+    });
+    const payload = pendingQrPayload;
+    await importQrPayload(payload);
+  } catch(error) {
+    const msg = error && error.message ? error.message : String(error);
+    await debugInfo('QR scanner vault unlock failed', { error: toDebugEnglishMessage(msg) });
+    showErr(msg);
+  } finally {
+    unlockButton.disabled = false;
+    showStatus('');
+  }
+}
+unlockButton.addEventListener('click', unlockAndResumeImport);
+unlockPassphrase.addEventListener('keydown', event => {
+  if(event.key === 'Enter') unlockAndResumeImport();
+});
+
 async function process(file){
   showStatus(qrt('scanning')); hideErr();
   await debugInfo('QR scan started', {
@@ -288,38 +385,7 @@ async function process(file){
       isOtpAuth: !!(rawText.startsWith('otpauth://') || isMigrationUri),
     });
     if(!rawValue) throw new Error(qrt('qrEmpty'));
-
-    const isStandardOtpAuthUri = rawText.startsWith('otpauth://');
-    const isNonOtpAuthQrPayload = !isStandardOtpAuthUri;
-    await debugInfo('QR -> background request', {
-      action: 'addAccountsFromQrPayload',
-      rawLength: rawText.length,
-      rawPreview: buildSafeQrPreview(rawText),
-    });
-    const resp = await browser.runtime.sendMessage({ action: 'addAccountsFromQrPayload', payload: rawText });
-    await debugInfo('QR <- background response', {
-      success: !!(resp && resp.success),
-      error: resp && resp.error ? toDebugEnglishMessage(String(resp.error)) : undefined,
-      importedCount: resp && resp.importedCount,
-      failedCount: resp && resp.failedCount,
-      accounts: resp && Array.isArray(resp.accounts) ? resp.accounts.map(summarizeAccount) : [],
-      sync: resp && resp.sync ? resp.sync : undefined,
-    });
-    if(!resp || resp.success === false){
-      throw new Error((resp && resp.error) || 'Failed to add account.');
-    }
-
-    const addedAccounts = Array.isArray(resp.accounts) ? resp.accounts : [];
-    if(!addedAccounts.length) throw new Error(qrt('qrEmpty'));
-    const first = addedAccounts[0] || null;
-    const name = (isNonOtpAuthQrPayload || addedAccounts.length > 1)
-      ? qrtFmt('migrationAccountsAdded', { count: addedAccounts.length })
-      : ([first.issuer, first.label].filter(Boolean).join(' — ') || qrt('unknownAccount')) + qrt('addedSuffix');
-
-    nameEl.textContent = name;
-    resultEl.classList.add('show');
-    showStatus('');
-    hideErr();
+    await importQrPayload(rawText);
   } catch(e){
     await debugInfo('QR processing failed', {
       error: toDebugEnglishMessage(e && e.message ? e.message : String(e)),
