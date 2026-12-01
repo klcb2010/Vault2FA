@@ -1,6 +1,14 @@
 // SPDX-License-Identifier: MIT
 'use strict';
 
+async function getAccountSecretFingerprint(account){
+  const secret = String(account && account.secret || '').toUpperCase().replace(/\\s+/g, '');
+  if(!secret) return null;
+  const bytes = new TextEncoder().encode(secret);
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
+  return Array.from(new Uint8Array(digest), value => value.toString(16).padStart(2, '0')).join('');
+}
+
 function buildAutofillCodeInfo(account){
   const type = account && account.type === 'hotp' ? 'hotp' : 'totp';
   const algorithm = String((account && account.algorithm) || 'SHA1');
