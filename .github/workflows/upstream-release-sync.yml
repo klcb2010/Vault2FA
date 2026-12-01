@@ -7,6 +7,10 @@ on:
     paths:
       - "background/otp-account.js"
       - "background/background.js"
+      - "background/clock-sync.js"
+      - "qr/qr.js"
+      - "qr/qr.html"
+      - "locales/*.lang"
       - "popup/popup.html"
       - "popup/popup.js"
       - "popup/popup.css"
@@ -117,6 +121,9 @@ jobs:
 
           # Fail the build before publishing if injected popup JavaScript is invalid.
           node --check popup/popup.js
+          node --check background/background.js
+          node --check background/clock-sync.js
+          node --check qr/qr.js
           node --check locales/i18n.js
           node --check background/context-menu.js
           node --check autofill/autofill-content.js
