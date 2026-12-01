@@ -127,6 +127,7 @@ browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
         const parsed = parseAccountsForImportData(message.payload || '');
         if(!parsed.accounts.length) throw new Error('No QR code data was found.');
         const existing = await getLocalAccounts();
+        const rawUriSecretFingerprint = await getOtpAuthUriSecretFingerprint(message.payload || '');
         const importedDiagnostics = await Promise.all(parsed.accounts.map(async account => ({
           id: String(account.id || ''),
           issuer: String(account.issuer || ''),
@@ -136,6 +137,9 @@ browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
           digits: Number(account.digits || 6),
           period: account.period != null ? Number(account.period) : 30,
           secretFingerprint: await getAccountSecretFingerprint(account),
+          rawUriSecretMatches: rawUriSecretFingerprint
+            ? rawUriSecretFingerprint === await getAccountSecretFingerprint(account)
+            : null,
         })));
         const merged = existing.concat(parsed.accounts);
         await setLocalAccounts(merged);
@@ -149,6 +153,7 @@ browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
           };
         }));
         await appendDebugInfo('QR import secret integrity diagnostic', {
+          rawUriSecretFingerprint,
           imported: importedDiagnostics,
           persisted: persistedDiagnostics,
           fingerprintsMatch: importedDiagnostics.every((item, index) =>
