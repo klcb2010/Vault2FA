@@ -111,6 +111,7 @@ function buildDisplayCodeInfo(account){
       remaining: info.remaining,
       period: info.period,
       counter: info.counter != null ? Number(info.counter) : undefined,
+      algorithm: info.algorithm,
       type: info.type,
       digits: info.digits,
       generatedAt,
