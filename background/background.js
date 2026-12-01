@@ -118,7 +118,27 @@ browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
       }
 
       case 'parseAccountsForImport': {
-        const parsed = parseAccountsForImportData(message.rawText || '');
+        const rawText = message.rawText || '';
+        const parsed = parseAccountsForImportData(rawText);
+        const rawUriSecretFingerprint = await getOtpAuthUriSecretFingerprint(rawText);
+        if(parsed.accounts.length && rawUriSecretFingerprint){
+          const importedDiagnostics = await Promise.all(parsed.accounts.map(async account => ({
+            id: String(account.id || ''),
+            issuer: String(account.issuer || ''),
+            label: String(account.label || ''),
+            type: account.type === 'hotp' ? 'hotp' : 'totp',
+            algorithm: String(account.algorithm || 'SHA1'),
+            digits: Number(account.digits || 6),
+            period: account.period != null ? Number(account.period) : 30,
+            secretFingerprint: await getAccountSecretFingerprint(account),
+            rawUriSecretMatches: rawUriSecretFingerprint === await getAccountSecretFingerprint(account),
+          })));
+          await appendDebugInfo('Manual URI import secret integrity diagnostic', {
+            rawUriSecretFingerprint,
+            imported: importedDiagnostics,
+            fingerprintsMatch: importedDiagnostics.every(item => item.rawUriSecretMatches),
+          });
+        }
         sendResponse({ success: true, parsed: parsed.accounts, fail: parsed.fail, inputType: parsed.inputType });
         return;
       }
