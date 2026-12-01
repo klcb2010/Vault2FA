@@ -334,6 +334,20 @@ browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
           if(!account) continue;
           items.push(buildDisplayCodeInfo(account));
         }
+        for(const item of items){
+          if(item.type === 'totp'){
+            await appendDebugInfo('TOTP generation diagnostic', {
+              accountId: item.id,
+              timestamp: item.generatedAt,
+              counter: item.counter,
+              algorithm: item.algorithm,
+              digits: item.digits,
+              period: item.period,
+              remaining: item.remaining,
+              nextRefreshAt: item.nextRefreshAt,
+            });
+          }
+        }
         sendResponse({ success: true, items });
         return;
       }
