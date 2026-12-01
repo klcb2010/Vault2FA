@@ -85,20 +85,33 @@ function normalizeAccountPatterns(patterns){
 function buildOtpAuthUriForAccount(account){
   if(!account) throw new Error('Account was not found.');
   const type = account.type === 'hotp' ? 'hotp' : 'totp';
-  const secret = OTPAuth.Secret.fromBase32(String(account.secret || '').toUpperCase().replace(/\s+/g, ''));
-  const opts = {
-    issuer: String(account.issuer || ''),
-    label: String(account.label || ''),
-    secret,
-    algorithm: String(account.algorithm || 'SHA1'),
-    digits: Math.max(6, Number(account.digits || 6)),
-  };
-  const otp = type === 'hotp'
-    ? new OTPAuth.HOTP(Object.assign(opts, { counter: Math.max(0, Number(account.counter || 0)) }))
-    : new OTPAuth.TOTP(Object.assign(opts, { period: Math.max(1, Number(account.period || 30)) }));
-  return otp.toString();
+  const issuer = String(account.issuer || '').trim();
+  const label = String(account.label || '').trim();
+  const secret = OTPAuth.Secret.fromBase32(String(account.secret || '').toUpperCase().replace(/\\s+/g, '')).base32;
+  const algorithm = String(account.algorithm || 'SHA1').toUpperCase();
+  const digits = Math.max(6, Number(account.digits || 6));
+  // Match Aegis' OTPAuth URI layout: encode the complete issuer-prefixed
+  // label, then serialize parameters in Aegis' stable query order.
+  const fullLabel = issuer && !label.toLowerCase().startsWith((issuer + ':').toLowerCase())
+    ? issuer + ':' + label
+    : label;
+  const query = [];
+  if(type === 'hotp'){
+    query.push(['counter', Math.max(0, Number(account.counter || 0))]);
+  } else {
+    query.push(['period', Math.max(1, Number(account.period || 30))]);
+  }
+  query.push(
+    ['digits', digits],
+    ['algorithm', algorithm],
+    ['secret', secret]
+  );
+  if(issuer) query.push(['issuer', issuer]);
+  const queryString = query
+    .map(([key, value]) => encodeURIComponent(key) + '=' + encodeURIComponent(String(value)))
+    .join('&');
+  return 'otpauth://' + type + '/' + encodeURIComponent(fullLabel) + '?' + queryString;
 }
-
 function buildDisplayCodeInfo(account){
   const id = String(account && account.id || '');
   const generatedAt = Date.now();
