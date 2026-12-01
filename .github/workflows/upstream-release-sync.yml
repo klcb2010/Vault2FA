@@ -7,6 +7,10 @@ on:
     paths:
       - "background/otp-account.js"
       - "background/background.js"
+      - "popup/popup.html"
+      - "popup/popup.js"
+      - "popup/popup.css"
+      - "mod/apply.py"
       - ".github/workflows/upstream-release-sync.yml"
   schedule:
     - cron: "0 */6 * * *"
