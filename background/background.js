@@ -471,6 +471,10 @@ if(browser.alarms && browser.alarms.onAlarm){
       runScheduledWebdavUpload().catch(() => {});
       return;
     }
+    if(alarm.name === OTP_CLOCK_SYNC_ALARM){
+      syncOtpClockWithGoogle().catch(() => {});
+      return;
+    }
   });
 }
 
