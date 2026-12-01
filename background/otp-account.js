@@ -22,7 +22,7 @@ async function getOtpAuthUriSecretFingerprint(uri){
   }
 }
 
-function buildAutofillCodeInfo(account){
+function buildAutofillCodeInfo(account, timestamp = Date.now()){
   const type = account && account.type === 'hotp' ? 'hotp' : 'totp';
   const algorithm = String((account && account.algorithm) || 'SHA1');
   const digits = Math.max(6, Number((account && account.digits) || 6));
@@ -37,10 +37,12 @@ function buildAutofillCodeInfo(account){
   }
   const period = Math.max(1, Number((account && account.period) || 30));
   const otp = new OTPAuth.TOTP({ secret: otpSecret, algorithm, digits, period });
-  const code = otp.generate();
-  const nowSeconds = Date.now() / 1000;
-  const remaining = Math.max(0, Math.ceil(period - (nowSeconds % period)) % period || period);
-  return { code, type, digits, algorithm, counter: null, period, remaining };
+  // Use one timestamp for code, counter and countdown to avoid boundary races.
+  const code = otp.generate({ timestamp });
+  const counter = otp.counter({ timestamp });
+  const remainingMs = otp.remaining({ timestamp });
+  const remaining = Math.ceil(remainingMs / 1000);
+  return { code, type, digits, algorithm, counter, period, remaining, remainingMs, timestamp };
 }
 
 function generateAccountId(){
@@ -101,7 +103,7 @@ function buildDisplayCodeInfo(account){
   const id = String(account && account.id || '');
   const generatedAt = Date.now();
   try {
-    const info = buildAutofillCodeInfo(account);
+    const info = buildAutofillCodeInfo(account, generatedAt);
     return {
       id,
       code: info.code,
@@ -112,8 +114,8 @@ function buildDisplayCodeInfo(account){
       type: info.type,
       digits: info.digits,
       generatedAt,
-      nextRefreshAt: info.type === 'totp' && info.remaining != null
-        ? generatedAt + Math.max(1, Number(info.remaining || 1)) * 1000
+      nextRefreshAt: info.type === 'totp' && info.remainingMs != null
+        ? generatedAt + Math.max(1, Number(info.remainingMs || 1))
         : null,
     };
   } catch (_) {
