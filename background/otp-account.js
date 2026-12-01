@@ -22,7 +22,7 @@ async function getOtpAuthUriSecretFingerprint(uri){
   }
 }
 
-function buildAutofillCodeInfo(account, timestamp = Date.now()){
+function buildAutofillCodeInfo(account, timestamp = Date.now() + (typeof getOtpClockOffsetSeconds === 'function' ? getOtpClockOffsetSeconds() * 1000 : 0)){
   const type = account && account.type === 'hotp' ? 'hotp' : 'totp';
   const algorithm = String((account && account.algorithm) || 'SHA1');
   const digits = Math.max(6, Number((account && account.digits) || 6));
@@ -116,7 +116,8 @@ function buildDisplayCodeInfo(account){
   const id = String(account && account.id || '');
   const generatedAt = Date.now();
   try {
-    const info = buildAutofillCodeInfo(account, generatedAt);
+    const adjustedTimestamp = generatedAt + (typeof getOtpClockOffsetSeconds === 'function' ? getOtpClockOffsetSeconds() * 1000 : 0);
+    const info = buildAutofillCodeInfo(account, adjustedTimestamp);
     return {
       id,
       code: info.code,
