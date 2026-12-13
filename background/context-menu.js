@@ -50,13 +50,7 @@ async function setupContextMenus(){
         contexts: ['image'],
       });
     }
-    if(featureSettings.rightclickAutofillEnabled !== false){
-      browser.contextMenus.create({
-        id: AUTOFILL_CONTEXT_MENU_ID,
-        title: getContextMenuTitle(language, 'openAutofillPopup'),
-        contexts: ['editable'],
-      });
-    }
+    // Vault2FA mod: editable-field context menu intentionally removed.
   } catch (_) {}
 }
 async function openQrScannerForImageUrl(imageUrl){

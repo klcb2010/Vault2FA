@@ -514,3 +514,16 @@ html, body {
 .sync-version-label { margin-left:6px; color:inherit; font:inherit; white-space:nowrap; }
 .sync-version-link { color:inherit; font:inherit; text-decoration:underline; text-underline-offset:2px; white-space:nowrap; }
 .sync-version-link:hover { opacity:.8; }
+
+/* Vault2FA local footer overrides */
+.sync-badge {
+  display:flex; align-items:center; gap:4px; padding:6px 13px;
+  border-radius:var(--rs); background:var(--accent); color:#000;
+  font-family:inherit; font-size:12px; font-weight:600; white-space:nowrap;
+}
+.sync-badge.offline, .sync-badge.syncing { color:#000; }
+.sync-badge.offline .sync-dot, .sync-badge.syncing .sync-dot { background:#000; }
+.vault-pill { left:calc(50% + 58px); }
+.sync-version-label { margin-left:6px; color:inherit; font:inherit; white-space:nowrap; }
+.sync-version-link { color:inherit; font:inherit; text-decoration:underline; text-underline-offset:2px; white-space:nowrap; }
+.sync-version-link:hover { opacity:.8; }

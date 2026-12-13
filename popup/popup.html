@@ -259,6 +259,12 @@
         <span class="settings-menu-label" id="settingSecurityTitle">Sync & Security</span>
         <img class="settings-menu-chevron" src="../icons/enter.svg" alt="" aria-hidden="true" />
       </button>
+      <button class="settings-menu-item" id="btnImportAllSettings" type="button" title="导入将覆盖对应设置，不会覆盖验证码账号和本地加密密钥。">
+        <span class="settings-menu-label">导入全部设置</span>
+      </button>
+      <button class="settings-menu-item" id="btnExportAllSettings" type="button" title="导出文件包含 WebDAV 用户名和密码明文，请妥善保管。">
+        <span class="settings-menu-label">导出全部设置</span>
+      </button>
       <label class="settings-menu-item site-filter-menu-item">
         <span class="settings-menu-label" id="settingSiteFilterTitle">仅显示当前网站验证码</span>
         <input type="checkbox" id="siteFilterEnabled" class="site-filter-menu-toggle" aria-label="仅显示当前网站验证码" />
@@ -274,6 +280,8 @@
         <img class="settings-menu-chevron" src="../icons/enter.svg" alt="" aria-hidden="true" />
       </button>
     </div>
+    <input id="importAllSettingsFile" type="file" accept="application/json,.json" style="display:none" />
+    <div class="err" id="allSettingsErr"></div>
     <div class="settings-section" data-settings-panel="security">
     <div class="fg">
       <label class="fl" id="labelWebdavUrl">服务器地址</label>
