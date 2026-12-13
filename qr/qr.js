@@ -18,8 +18,8 @@ const QR_FALLBACK = {
   dzTitle: 'Drop a QR image here',
   dzSub: 'or click to choose a file',
   waiting: 'Waiting for a QR code image…',
-  resultSub: 'Account added to Vault 2FA — you can close this tab.',
-  hint: 'Tip: you can scan a QR code from webpage directly through right-clicking on it.',
+  resultSub: 'Accounts added to Vault 2FA.',
+  hint: 'Tip: right-click a QR image on a web page to scan it here.|You can also drop or select a QR image on this page.',
   notImage: 'Please drop an image file.',
   scanning: 'Scanning…',
   qrLibFail: 'QR decoder failed to load.',
@@ -40,6 +40,9 @@ const QR_FALLBACK = {
 };
 let qrLang = DEFAULT_LOCALE_ID;
 let qrStatusBusy = false;
+let qrTheme = 'auto';
+let hintLanguage = '';
+let scanGeneration = 0;
 
 async function loadQrLocale(localeId){
   if(!window.Vault2FALocales) return;
@@ -50,7 +53,7 @@ async function loadQrLocale(localeId){
 
 
 function applyTheme(){
-  const light = window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches;
+  const light = qrTheme === 'light' || (qrTheme === 'auto' && window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches);
   document.documentElement.setAttribute('data-theme', light ? 'light' : 'dark');
 }
 
@@ -107,8 +110,10 @@ function applyQrI18n(){
 
 const qrLocaleReady = (async () => {
   try {
-    const result = await browser.storage.local.get('uiLanguage');
-    qrLang = resolveLocaleId(result.uiLanguage);
+    const result = await browser.storage.local.get('uiTheme');
+    qrTheme = result.uiTheme || 'auto';
+    qrLang = await window.Vault2FALocales.getPreferredLocaleId();
+    applyTheme();
   } catch (_) {
     qrLang = DEFAULT_LOCALE_ID;
   }
@@ -368,6 +373,9 @@ unlockPassphrase.addEventListener('keydown', event => {
 });
 
 async function process(file){
+  await qrLocaleReady;
+  const current = ++scanGeneration;
+  resultEl.classList.remove('show');
   showStatus(qrt('scanning')); hideErr();
   await debugInfo('QR scan started', {
     fileName: file && file.name ? file.name : '',
@@ -375,7 +383,7 @@ async function process(file){
     fileSize: file && typeof file.size === 'number' ? file.size : null,
   });
   try{
-    const rawValue = await decodeQrText(file);
+    const rawValue = await window.Vault2FAQrDecoder.decodeQrText(file, { translate: qrt, debug: debugInfo });
     const rawText = rawValue ? String(rawValue) : '';
     const isMigrationUri = /^otpauth-migration:\/\//i.test(rawText);
     await debugInfo('QR decode result', {
@@ -464,15 +472,6 @@ async function debugInfo(message, context){
     // Ignore debug logging errors to keep QR flow unaffected.
   }
 }
-async function sha256Hex(bytes){
-  try {
-    if(!bytes || !bytes.buffer) return '';
-    const hash = await crypto.subtle.digest('SHA-256', bytes.buffer);
-    return Array.from(new Uint8Array(hash)).map((b) => b.toString(16).padStart(2, '0')).join('');
-  } catch (_) {
-    return '';
-  }
-}
 function showStatus(msg){
   statusEl.textContent = msg;
   qrStatusBusy = !!msg && msg !== qrt('waiting');
@@ -481,3 +480,15 @@ function hideErr(){ errEl.textContent=''; errEl.classList.remove('show'); }
 function showErr(msg){ errEl.textContent=msg; errEl.classList.add('show'); showStatus(''); }
 
 processImageUrlFromQuery().catch(() => {});
+
+browser.storage.onChanged.addListener((changes, area) => {
+  if(area !== 'local') return;
+  if(changes.uiTheme){ qrTheme = changes.uiTheme.newValue || 'auto'; applyTheme(); }
+  if(changes.uiLanguage){
+    window.Vault2FALocales.getPreferredLocaleId().then(async locale => {
+      qrLang = locale;
+      await loadQrLocale(locale);
+      applyQrI18n();
+    }).catch(() => {});
+  }
+});

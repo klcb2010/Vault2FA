@@ -114,15 +114,13 @@ function buildOtpAuthUriForAccount(account){
 }
 function buildDisplayCodeInfo(account){
   const id = String(account && account.id || '');
-  const generatedAt = Date.now();
   try {
     const adjustedTimestamp = generatedAt + (typeof getOtpClockOffsetSeconds === 'function' ? getOtpClockOffsetSeconds() * 1000 : 0);
     const info = buildAutofillCodeInfo(account, adjustedTimestamp);
     return {
       id,
       code: info.code,
-      baseRemaining: info.remaining,
-      remaining: info.remaining,
+      remainingMs: info.remainingMs,
       period: info.period,
       counter: info.counter != null ? Number(info.counter) : undefined,
       algorithm: info.algorithm,
@@ -139,13 +137,10 @@ function buildDisplayCodeInfo(account){
     return {
       id,
       code: '------',
-      baseRemaining: isHotp ? null : fallbackPeriod,
-      remaining: isHotp ? null : fallbackPeriod,
+      remainingMs: isHotp ? null : fallbackPeriod * 1000,
       period: isHotp ? null : fallbackPeriod,
       type: isHotp ? 'hotp' : 'totp',
       digits: Math.max(6, Number((account && account.digits) || 6)),
-      generatedAt,
-      nextRefreshAt: isHotp ? null : generatedAt + fallbackPeriod * 1000,
     };
   }
 }
@@ -231,10 +226,9 @@ function expandOtpAuthInput(value){
 }
 
 function parseJsonImportAccounts(raw){
-  const parsed = JSON.parse(raw);
-  const source = Array.isArray(parsed) ? parsed : (parsed && Array.isArray(parsed.accounts) ? parsed.accounts : null);
-  if(!source) throw new Error('JSON payload must contain an accounts array.');
-  return source.map(normalizeImportedAccountRecord);
+  const file = parseJsonTransfer(raw);
+  if(file.encryptedPayload) throw new Error('Use the JSON import page for encrypted files.');
+  return file.accounts;
 }
 
 function parseUriImportAccounts(raw){
@@ -262,4 +256,16 @@ function parseAccountsForImportData(raw){
   }
   const parsed = parseUriImportAccounts(input);
   return { accounts: parsed.accounts, fail: parsed.fail, inputType: 'uri_lines' };
+}
+
+// Imported copies keep their data but cannot reuse IDs already present in the list.
+function mergeImportedAccounts(existing, incoming){
+  const ids = new Set(existing.map(account => account.id));
+  const copies = incoming.map(account => {
+    const copy = Object.assign({}, account);
+    if(ids.has(copy.id)) copy.id = generateAccountId();
+    ids.add(copy.id);
+    return copy;
+  });
+  return existing.concat(copies);
 }
