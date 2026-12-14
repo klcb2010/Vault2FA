@@ -270,7 +270,6 @@ browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
         return;
       }
       case 'getAccountsForAutofill': {
-        await otpClockOffsetReady;
         const hostname = String(message.hostname || '').trim().toLowerCase();
         let accounts = [];
         try {
@@ -306,7 +305,6 @@ browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
         return;
       }
       case 'generateCodeForAutofillById': {
-        await otpClockOffsetReady;
         const id = String(message.id || '');
         if(!id) throw new Error('Account ID is required.');
         const hostname = String(message.hostname || '').trim().toLowerCase();
@@ -329,7 +327,6 @@ browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
         return;
       }
       case 'generateCodesForDisplay': {
-        await otpClockOffsetReady;
         const ids = Array.isArray(message.ids) ? message.ids.map(v => String(v || '')).filter(Boolean) : [];
         if(!ids.length){
           sendResponse({ success: true, items: [] });
