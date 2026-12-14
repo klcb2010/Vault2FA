@@ -1835,10 +1835,8 @@ async function requestClockSyncHostPermissions(sources){
     cloudflare: 'https://cp.cloudflare.com/*',
   })[source]).filter(Boolean))];
   if(!origins.length) return true;
-  const granted = await browser.permissions.contains({ origins });
-  if(granted) return true;
+  // Call request before any await so Firefox sees the active form-submit gesture.
   showClockSyncError('clockSyncPermissionRequired');
-  // Must be invoked directly from the settings form's user gesture.
   const accepted = await browser.permissions.request({ origins });
   if(!accepted){
     showClockSyncError('clockSyncPermissionDenied');
