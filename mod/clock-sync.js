@@ -141,48 +141,86 @@ async function clearClockSyncOffset() {
 }
 
 async function sampleClockSyncSource(source, maxOffsetMs) {
-  const startedWallMs = Date.now();
-  const startedMonoMs = performance.now();
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), CLOCK_SYNC_TIMEOUT_MS);
-  try {
-    const response = await fetch(CLOCK_SYNC_SOURCES[source], {
-      method: 'GET',
-      mode: 'cors',
-      credentials: 'omit',
-      cache: 'no-store',
-      redirect: 'follow',
-      signal: controller.signal,
-    });
-    const receivedWallMs = Date.now();
-    const rttMs = performance.now() - startedMonoMs;
-    const dateHeader = response.headers.get('Date');
-    // We only need response headers; do not download a potentially large page.
-    if (response.body) await response.body.cancel().catch(() => {});
-    const serverTimeMs = dateHeader ? Date.parse(dateHeader) : NaN;
-    const details = {
-      source, status: response.status, rttMs: Math.round(rttMs),
-      dateHeader: dateHeader || null,
+  const startedAt = Date.now();
+  return new Promise(resolve => {
+    let settled = false;
+    let xhr;
+    const finish = result => {
+      if (settled) return;
+      settled = true;
+      resolve(result);
     };
-    if (!response.ok) return { ...details, reason: 'http_error' };
-    if (!Number.isFinite(serverTimeMs)) return { ...details, reason: 'missing_or_invalid_date' };
-    if (rttMs > CLOCK_SYNC_MAX_RTT_MS) return { ...details, reason: 'high_latency' };
-    // Use the request midpoint to reduce network-latency bias. Both values are
-    // epoch milliseconds; no local timezone conversion is performed.
-    const midpointMs = startedWallMs + (receivedWallMs - startedWallMs) / 2;
-    const offsetMs = serverTimeMs - midpointMs;
-    if (Math.abs(offsetMs) > maxOffsetMs) return { ...details, offsetMs: Math.round(offsetMs), reason: 'offset_limit' };
-    return { ...details, offsetMs, reason: 'accepted' };
-  } catch (error) {
-    return {
-      source,
-      rttMs: Math.round(performance.now() - startedMonoMs),
-      reason: controller.signal.aborted ? 'timeout' : 'network_error',
-      error: error && error.message ? error.message : String(error),
-    };
-  } finally {
-    clearTimeout(timeout);
-  }
+    try {
+      // Match the known-good Authenticator Firefox implementation:
+      // anonymous XMLHttpRequest (mozAnon) to Google's generate_204 endpoint.
+      // Firefox extension fetch() was consistently failing with NetworkError.
+      xhr = new XMLHttpRequest({ mozAnon: true });
+      xhr.open('HEAD', CLOCK_SYNC_SOURCES[source], true);
+      xhr.timeout = CLOCK_SYNC_TIMEOUT_MS;
+      xhr.onreadystatechange = () => {
+        if (xhr.readyState !== XMLHttpRequest.DONE) return;
+        const completedAt = Date.now();
+        const rttMs = Math.max(0, completedAt - startedAt);
+        const dateHeader = xhr.getResponseHeader('Date');
+        const details = {
+          source,
+          status: xhr.status || 0,
+          rttMs,
+          dateHeader: dateHeader || null,
+          transport: 'XMLHttpRequest-mozAnon',
+        };
+        if (!dateHeader) {
+          finish({ ...details, reason: xhr.status ? 'missing_date' : 'network_error' });
+          return;
+        }
+        const serverTimeMs = Date.parse(dateHeader);
+        if (!Number.isFinite(serverTimeMs)) {
+          finish({ ...details, reason: 'invalid_date' });
+          return;
+        }
+        // Keep the same calculation as Authenticator: server Date minus the
+        // local epoch time at response. This is an integer-second UTC offset;
+        // local timezone (UTC+8 included) is never added to TOTP time.
+        const offsetMs = Math.round((serverTimeMs - completedAt) / 1000) * 1000;
+        if (Math.abs(offsetMs) > maxOffsetMs) {
+          finish({ ...details, offsetMs, reason: 'offset_limit' });
+          return;
+        }
+        finish({ ...details, offsetMs, reason: 'accepted' });
+      };
+      xhr.onerror = () => finish({
+        source,
+        status: xhr.status || 0,
+        rttMs: Math.max(0, Date.now() - startedAt),
+        transport: 'XMLHttpRequest-mozAnon',
+        reason: 'network_error',
+        error: 'XMLHttpRequest onerror',
+      });
+      xhr.ontimeout = () => finish({
+        source,
+        status: xhr.status || 0,
+        rttMs: Math.max(0, Date.now() - startedAt),
+        transport: 'XMLHttpRequest-mozAnon',
+        reason: 'timeout',
+      });
+      xhr.onabort = () => finish({
+        source,
+        status: xhr.status || 0,
+        rttMs: Math.max(0, Date.now() - startedAt),
+        transport: 'XMLHttpRequest-mozAnon',
+        reason: 'aborted',
+      });
+      xhr.send();
+    } catch (error) {
+      finish({
+        source,
+        rttMs: Math.max(0, Date.now() - startedAt),
+        transport: 'XMLHttpRequest-mozAnon',
+        reason: 'request_error',
+        error: error && error.message ? error.message : String(error),
+      });
+    }
+  });
 }
 
 async function performClockSync(settings, previousState, trigger) {
