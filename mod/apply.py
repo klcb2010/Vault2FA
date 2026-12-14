@@ -431,6 +431,19 @@ patch("popup/popup.html",
       </label>
       <button class="settings-menu-item" type="button" data-settings-section="permission">''')
 
+# Preserve the upstream clock-sync settings entry when adding local settings actions.
+popup_html_path = ROOT / "popup" / "popup.html"
+popup_html_current = popup_html_path.read_text(encoding="utf-8")
+if 'data-settings-section="clockSync"' not in popup_html_current:
+    patch("popup/popup.html",
+        '      <button class="settings-menu-item" type="button" data-settings-section="permission">',
+        '''      <button class="settings-menu-item" type="button" data-settings-section="clockSync">
+        <img class="settings-menu-logo" src="../icons/time.svg" alt="" aria-hidden="true" />
+        <span class="settings-menu-label" id="clockSyncTitle">时钟同步</span>
+        <img class="settings-menu-chevron" src="../icons/enter.svg" alt="" aria-hidden="true" />
+      </button>
+      <button class="settings-menu-item" type="button" data-settings-section="permission">''')
+
 # Allow a click on an OTP card to fill the currently focused web input.
 patch("autofill/autofill-content.js",
     """    browserApi.runtime.onMessage.addListener((message) => {
