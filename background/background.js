@@ -443,6 +443,10 @@ if(browser.contextMenus && browser.contextMenus.onClicked){
 if(browser.alarms && browser.alarms.onAlarm){
   browser.alarms.onAlarm.addListener((alarm) => {
     if(!alarm) return;
+    if(alarm.name === CLOCK_SYNC_ALARM){
+      checkClockSync('alarm');
+      return;
+    }
     if(alarm.name === VAULT_AUTO_LOCK_ALARM){
       queueVaultOperation(() => lockVault('auto_timer_expired')).catch(() => {});
       return;
