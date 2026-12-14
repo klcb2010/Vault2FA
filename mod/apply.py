@@ -337,34 +337,6 @@ patch("popup/popup.js",
     """      accounts.splice(index, 1);
       await persistAndRender({ allowEmpty: accounts.length === 0 });""")
 
-# Record popup startup failures and completion so a toolbar click can be
-# distinguished from a popup page that opened but failed during initialization.
-patch("popup/popup.js",
-    """boot().catch(err => {
-  console.error(err);
-  toast(t('popupLoadFailed') + ': ' + (err && err.message ? err.message : String(err)));
-});""",
-    """const popupBootStartedAt = performance.now();
-debugInfo('Popup script initialized', {
-  readyState: document.readyState,
-  hasRuntime: !!(browser && browser.runtime),
-}).catch(() => {});
-boot().then(() => {
-  debugInfo('Popup boot completed', {
-    elapsedMs: Math.round(performance.now() - popupBootStartedAt),
-    accountCount: accounts.length,
-    visibleAccountCount: visibleAccounts.length,
-    vaultLocked: isVaultLocked(),
-  }).catch(() => {});
-}).catch(err => {
-  console.error(err);
-  debugInfo('Popup boot failed', {
-    elapsedMs: Math.round(performance.now() - popupBootStartedAt),
-    error: err && err.message ? err.message : String(err),
-    stack: String(err && err.stack || '').split('\\n').slice(0, 8).join('\\n'),
-  }).catch(() => {});
-  toast(t('popupLoadFailed') + ': ' + (err && err.message ? err.message : String(err)));
-});""")
 patch("popup/popup.js",
     "  empty.style.display = visibleAccounts.length ? 'none' : 'flex';\n  const frag = document.createDocumentFragment();",
     """  empty.style.display = visibleAccounts.length ? 'none' : 'flex';
@@ -684,113 +656,109 @@ set_lang_entries("locales/en-US.lang", {
 })
 
 # ---------------------------------------------------------------------------
-# Popup first-click diagnostics and first-paint optimization.
+# Popup first-click fix.
 #
-# Firefox only reveals a browser-action popup after the popup document fires
-# `load` (ExtensionPopups.ViewPopup.attach awaits browserLoaded, with a 200ms
-# grace period). A ~100KB synchronous popup.js delays that load event, and the
-# load wait is the only part of the first toolbar click the extension controls.
-# Deferring the heavy scripts behind `load` lets the panel appear with the
-# already-static skeleton immediately and shortens the window in which the very
-# first click can be swallowed. The lifecycle probe records whether the panel
-# document was created and whether it ever became visible, so a first click that
-# did nothing can be attributed to Firefox or to the popup page.
+# Earlier local builds logged popup startup through debugInfo() as the very
+# first statement of popup.js. debugInfo() posts browser.runtime.sendMessage
+# unconditionally, so the popup document woke the suspended MV3 background
+# while it was still attaching. Firefox rebuilds the extension action widget
+# when the background starts; that fires ViewHiding, destroys the attaching
+# ViewPopup and the panel never appears - exactly the "first toolbar click does
+# nothing, second click works" symptom. Upstream calls boot() directly and never
+# messages the background this early, so upstream does not show it.
+#
+# This block therefore:
+#   1. removes any lifecycle probe / deferred-script loader left by older local
+#      builds (they message the background too, and they delay popup.js),
+#   2. restores the upstream synchronous <script> block,
+#   3. replaces the first-statement debugInfo() calls with plain console logs.
 # ---------------------------------------------------------------------------
 POPUP_PROBE_MARK = "<!-- vault2fa-popup-lifecycle-probe -->"
+POPUP_DEFER_MARK = "<!-- vault2fa-deferred-scripts -->"
 popup_html_file = ROOT / "popup/popup.html"
 popup_html_source = popup_html_file.read_text(encoding="utf-8")
+popup_sync_scripts = (
+    '<script src="../third-party/polyfill.min.js"></script>\n'
+    '<script src="../locales/i18n.js"></script>\n'
+    '<script src="popup.js"></script>'
+)
 
-if POPUP_PROBE_MARK not in popup_html_source:
-    popup_probe_js = """(function(){
-  var startedAt = Date.now();
-  var buffered = [];
-  var shown = document.visibilityState === 'visible';
-  function record(stage, extra){
-    var entry = Object.assign({
-      stage: stage,
-      atMs: Math.round(performance.now()),
-      nowMs: Date.now(),
-      readyState: document.readyState,
-      visibility: document.visibilityState,
-      width: window.innerWidth,
-      height: window.innerHeight,
-      href: location.href,
-      timeOrigin: Math.round(performance.timeOrigin || 0),
-    }, extra || {});
-    buffered.push(entry);
-    try { console.info('[POPUP-LIFECYCLE]', stage, entry); } catch(_) {}
-  }
-  function flush(){
-    if(!buffered.length) return;
-    var payload = { entries: buffered, startedAt: startedAt };
-    buffered = [];
-    try {
-      if(window.browser && browser.runtime && browser.runtime.sendMessage){
-        browser.runtime.sendMessage({ action: 'logPopupLifecycle', payload: payload }).catch(function(){});
-      }
-    } catch(_) {}
-  }
-  record('document-start', {});
-  window.addEventListener('pageshow', function(e){ record('pageshow', { persisted: !!e.persisted }); flush(); });
-  window.addEventListener('pagehide', function(e){ record('pagehide', { persisted: !!e.persisted }); flush(); });
-  document.addEventListener('visibilitychange', function(){
-    if(document.visibilityState === 'visible') shown = true;
-    record('visibilitychange', {});
-    if(document.visibilityState !== 'visible') flush();
-  });
-  window.addEventListener('error', function(e){
-    record('error', { message: String(e.message || ''), filename: String(e.filename || ''), lineno: e.lineno || 0 });
-    flush();
-  });
-  window.addEventListener('unhandledrejection', function(e){
-    record('unhandledrejection', { reason: String(e.reason) });
-    flush();
-  });
-  window.setTimeout(function(){
-    if(shown){
-      record('panel-visible', { firstPaintMs: Math.round(performance.now()) });
-    } else {
-      // The popup document exists but the Firefox panel never became visible.
-      record('panel-never-shown', { firstPaintMs: Math.round(performance.now()) });
-    }
-    flush();
-  }, 700);
-})();
-"""
-    (ROOT / "popup/lifecycle-probe.js").write_text(popup_probe_js, encoding="utf-8")
-    patch("popup/popup.html", "<title>Vault 2FA</title>",
-        '<title>Vault 2FA</title>\n' + POPUP_PROBE_MARK + '\n<script src="lifecycle-probe.js"></script>')
+popup_html_new = popup_html_source
+for stale_mark in (POPUP_PROBE_MARK, POPUP_DEFER_MARK):
+    for stale_file in ("lifecycle-probe.js", "popup-bootstrap.js"):
+        popup_html_new = popup_html_new.replace(
+            stale_mark + '\n<script src="' + stale_file + '"></script>\n', "")
+        popup_html_new = popup_html_new.replace(
+            stale_mark + '\n<script src="' + stale_file + '"></script>', "")
+if "lifecycle-probe.js" in popup_html_new or "popup-bootstrap.js" in popup_html_new:
+    raise SystemExit("[mod] stale popup loader reference survived cleanup")
 
-POPUP_DEFER_MARK = "<!-- vault2fa-deferred-scripts -->"
-popup_html_source = popup_html_file.read_text(encoding="utf-8")
-popup_blocking_scripts = """<script src="../third-party/polyfill.min.js"></script>
-<script src="../locales/i18n.js"></script>
-<script src="popup.js"></script>"""
-if POPUP_DEFER_MARK not in popup_html_source:
-    if popup_blocking_scripts not in popup_html_source:
-        raise SystemExit("[mod] popup script block not found; deferred loader not installed")
-    popup_bootstrap_js = """(function(){
-  // Load the heavy popup scripts only after the document fired `load`.
-  // Firefox shows the browser-action panel after `load` (or a 200ms grace
-  // period), so a cheap initial load makes the first toolbar click reveal the
-  // panel immediately instead of finishing only on a second click.
-  var files = ['../third-party/polyfill.min.js', '../locales/i18n.js', 'popup.js'];
-  function loadNext(index){
-    if(index >= files.length) return;
-    var script = document.createElement('script');
-    script.src = files[index];
-    script.onload = function(){ loadNext(index + 1); };
-    script.onerror = function(){ loadNext(index + 1); };
-    document.body.appendChild(script);
-  }
-  function start(){ loadNext(0); }
-  if(document.readyState === 'complete') start();
-  else window.addEventListener('load', start, { once: true });
-})();
+if popup_sync_scripts not in popup_html_new:
+    if "</body>" not in popup_html_new:
+        raise SystemExit("[mod] popup </body> not found; cannot restore the script block")
+    popup_html_new = popup_html_new.replace("</body>", popup_sync_scripts + "\n</body>", 1)
+
+if popup_html_new != popup_html_source:
+    popup_html_file.write_text(popup_html_new, encoding="utf-8")
+
+for stale_file in ("popup/lifecycle-probe.js", "popup/popup-bootstrap.js"):
+    stale_path = ROOT / stale_file
+    if stale_path.exists():
+        stale_path.unlink()
+
+# Never message the background from the popup before its panel is visible.
+POPUP_BOOT_MARK = "// vault2fa-mod: no runtime message while the popup panel is still opening"
+popup_js_file = ROOT / "popup/popup.js"
+popup_js_source = popup_js_file.read_text(encoding="utf-8")
+popup_js_new = popup_js_source
+
+# Remove the synchronous "first paint" added by earlier local builds: it calls
+# render() -> refreshDisplayCodes() -> browser.runtime.sendMessage before the
+# panel is attached, which is the same wake-up race as the debugInfo() call.
+popup_js_new = popup_js_new.replace(
+    "// Paint the popup synchronously on the first toolbar click. Do not leave the\n"
+    "// browser popup blank while storage, locale files, or secondary settings load.\n"
+    "try {\n"
+    "  render();\n"
+    "} catch(err) {\n"
+    "  console.error('Initial popup render failed', err);\n"
+    "}\n\n", "")
+
+if POPUP_BOOT_MARK not in popup_js_new:
+    import re as _re
+    popup_boot_new = POPUP_BOOT_MARK + """
+const popupBootStartedAt = performance.now();
+try {
+  console.info('[Vault2FA] popup script initialized', {
+    readyState: document.readyState,
+    hasRuntime: !!(browser && browser.runtime),
+  });
+} catch(_) {}
+boot().then(() => {
+  try {
+    console.info('[Vault2FA] popup boot completed', {
+      elapsedMs: Math.round(performance.now() - popupBootStartedAt),
+      accountCount: accounts.length,
+      visibleAccountCount: visibleAccounts.length,
+      vaultLocked: isVaultLocked(),
+    });
+  } catch(_) {}
+}).catch(err => {
+  console.error(err);
+  toast(t('popupLoadFailed') + ': ' + (err && err.message ? err.message : String(err)));
+});
 """
-    (ROOT / "popup/popup-bootstrap.js").write_text(popup_bootstrap_js, encoding="utf-8")
-    patch("popup/popup.html", popup_blocking_scripts,
-        POPUP_DEFER_MARK + '\n<script src="popup-bootstrap.js"></script>')
+    popup_boot_pattern = _re.compile(r"const popupBootStartedAt = performance\.now\(\);.*?\n\}\);\n", _re.S)
+    popup_boot_match = popup_boot_pattern.search(popup_js_new)
+    if popup_boot_match:
+        popup_js_new = (
+            popup_js_new[:popup_boot_match.start()]
+            + popup_boot_new
+            + popup_js_new[popup_boot_match.end():]
+        )
+
+if popup_js_new != popup_js_source:
+    popup_js_file.write_text(popup_js_new, encoding="utf-8")
 
 # Persist popup lifecycle events into a dedicated ring buffer that does not
 # depend on the debug switch, so a first click that never opened a panel still
@@ -874,4 +842,4 @@ patch("popup/popup.js",
   ].filter(Boolean).join('\\n');""")
 
 print("[mod] Firefox ID, Chinese default, current-site OTP filter and click-to-fill installed; upstream clock sync preserved")
-print("[mod] popup lifecycle probe + deferred popup scripts installed; clock host permission re-request and uncalibrated warning installed")
+print("[mod] popup first-click fix installed (no runtime message before the panel opens); clock host permission re-request and uncalibrated warning installed")
