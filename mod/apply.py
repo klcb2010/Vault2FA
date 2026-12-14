@@ -227,9 +227,8 @@ patch("popup/popup.js",
     "  const fallbackLocale = DEFAULT_LOCALE_ID;")
 
 # Current-site matching and one-click fill from the popup.
-patch("popup/popup.js",
-    "let featureSettings = { autofillEnabled:true, rightclickEnabled:true, rightclickAutofillEnabled:true };",
-    "let featureSettings = { autofillEnabled:true, rightclickEnabled:true, rightclickAutofillEnabled:true };\nlet siteFilterEnabled = true;\nlet currentSiteHostname = '';\nlet currentSiteTabId = null;")
+# Current upstream already declares siteFilterEnabled/currentSiteHostname/currentSiteTabId.
+# Do not inject duplicate top-level bindings here.
 
 site_filter = r"""function siteFilterPatternMatches(hostname, pattern){
   const host = normalizeAutofillPattern(hostname);
