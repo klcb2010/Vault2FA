@@ -431,6 +431,49 @@ patch("popup/popup.html",
       </label>
       <button class="settings-menu-item" type="button" data-settings-section="permission">''')
 
+# Keep OTP generation independent from stale readiness variables left by older clock mods.
+background_path = ROOT / "background" / "background.js"
+background_source = background_path.read_text(encoding="utf-8")
+background_source = background_source.replace("        await otpClockOffsetReady;\\n", "")
+background_path.write_text(background_source, encoding="utf-8")
+
+# Bridge the local display/autofill clock API to upstream's clock-sync implementation.
+clock_path = ROOT / "background" / "clock-sync.js"
+clock_source = clock_path.read_text(encoding="utf-8")
+if "function getClockSyncTimestampInfo()" not in clock_source:
+    clock_anchor = """async function getClockSyncTimestamp(){
+  const stored = await browser.storage.local.get(CLOCK_SYNC_STATE_KEY).catch(() => ({}));
+  const offsetMs = stored[CLOCK_SYNC_STATE_KEY]?.offsetMs;
+  return Date.now() + (Number.isFinite(offsetMs) ? offsetMs : 0);
+}
+"""
+    clock_bridge = clock_anchor + """
+// Compatibility bridge for local OTP display/autofill code. Clock sync is optional.
+const otpClockOffsetReady = Promise.resolve();
+
+async function ensureOtpClockSyncFresh(){
+  const { settings, state } = await getClockSyncInfo();
+  if(settings.enabled && nextClockSyncAt(settings, state, Date.now()) <= Date.now()){
+    await runClockSync('otp');
+  }
+}
+
+async function getClockSyncTimestampInfo(){
+  const { state } = await getClockSyncInfo();
+  const offsetMs = Number.isFinite(state.offsetMs) ? state.offsetMs : 0;
+  return {
+    timestamp: Date.now() + offsetMs,
+    offsetMs,
+    offsetSource: Number.isFinite(state.offsetMs) && state.lastSyncResult === 'success' ? 'network-sync' : 'system-clock',
+    clockSyncLastAt: state.lastSyncAt,
+    clockSyncLastResult: state.lastSyncResult,
+  };
+}
+"""
+    if clock_anchor not in clock_source:
+        raise SystemExit("[mod] upstream clock-sync timestamp anchor changed; compatibility bridge not installed")
+    clock_path.write_text(clock_source.replace(clock_anchor, clock_bridge, 1), encoding="utf-8")
+
 # Preserve the upstream clock-sync settings entry when adding local settings actions.
 popup_html_path = ROOT / "popup" / "popup.html"
 popup_html_current = popup_html_path.read_text(encoding="utf-8")
