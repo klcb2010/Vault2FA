@@ -302,6 +302,7 @@ async function importQrPayload(rawText){
     error: resp && resp.error ? toDebugEnglishMessage(String(resp.error)) : undefined,
     code: resp && resp.code ? resp.code : undefined,
     importedCount: resp && resp.importedCount,
+    skippedDuplicateCount: resp && resp.skippedDuplicateCount,
     failedCount: resp && resp.failedCount,
     accounts: resp && Array.isArray(resp.accounts) ? resp.accounts.map(summarizeAccount) : [],
     sync: resp && resp.sync ? resp.sync : undefined,
@@ -323,6 +324,18 @@ async function importQrPayload(rawText){
     throw new Error((resp && resp.error) || 'Failed to add account.');
   }
   const addedAccounts = Array.isArray(resp.accounts) ? resp.accounts : [];
+  if(!addedAccounts.length && Number(resp.skippedDuplicateCount || 0) > 0){
+    pendingQrPayload = '';
+    unlockPanel.classList.remove('show');
+    nameEl.textContent = qrt('duplicateAccount') || 'This account is already in Vault 2FA.';
+    resultEl.classList.add('show');
+    showStatus('');
+    hideErr();
+    await debugInfo('QR import skipped: account already exists', {
+      skippedDuplicateCount: Number(resp.skippedDuplicateCount || 0),
+    });
+    return true;
+  }
   if(!addedAccounts.length) throw new Error(qrt('qrEmpty'));
   const first = addedAccounts[0] || null;
   const name = (isNonOtpAuthQrPayload || addedAccounts.length > 1)
