@@ -54,17 +54,32 @@ async function getClockSyncInfo(){
   };
 }
 
-async function getClockSyncTimestamp(){
-  // Wait for the always-on fallback calibration to load before generating any code.
+async function getClockSyncTimestampInfo(){
+  // Wait for the stored fallback calibration before generating any code.
   if(typeof otpClockOffsetReady !== 'undefined') await otpClockOffsetReady;
-  const stored = await browser.storage.local.get([CLOCK_SYNC_SETTINGS_KEY, CLOCK_SYNC_STATE_KEY]).catch(() => ({}));
-  const calibratedOffsetMs = stored[CLOCK_SYNC_STATE_KEY]?.offsetMs;
-  // Prefer the v2.10 user-configured calibration when available; otherwise use
-  // the persistent automatic TOTP calibration. Exactly one offset is applied.
-  const offsetMs = Number.isFinite(calibratedOffsetMs)
-    ? calibratedOffsetMs
+  const stored = await browser.storage.local.get([CLOCK_SYNC_STATE_KEY]).catch(() => ({}));
+  const state = stored[CLOCK_SYNC_STATE_KEY] || {};
+  // Only trust the newer calibration after an explicitly successful sync.
+  // A failed sync must never keep silently applying an old, stale offset.
+  const stateIsFresh = state.lastSyncResult === 'success'
+    && Number.isFinite(state.offsetMs)
+    && Number.isFinite(state.lastSyncAt)
+    && Date.now() - state.lastSyncAt >= 0
+    && Date.now() - state.lastSyncAt <= 7 * 24 * 60 * 60 * 1000;
+  const offsetMs = stateIsFresh
+    ? state.offsetMs
     : getOtpClockOffsetSeconds() * 1000;
-  return Date.now() + offsetMs;
+  return {
+    timestamp: Date.now() + offsetMs,
+    offsetMs,
+    offsetSource: stateIsFresh ? 'clockSyncState' : 'otpClockOffsetSeconds',
+    lastSyncAt: Number.isFinite(state.lastSyncAt) ? state.lastSyncAt : null,
+    lastSyncResult: state.lastSyncResult || null,
+  };
+}
+
+async function getClockSyncTimestamp(){
+  return (await getClockSyncTimestampInfo()).timestamp;
 }
 
 function nextClockSyncAt(settings, state, now){
