@@ -129,9 +129,10 @@ jobs:
           node --check background/context-menu.js
           node --check autofill/autofill-content.js
 
-          upstream_release="$(gh api repos/DrJason33564/Vault2FA/releases/latest)"
-          upstream_latest="$(jq -r '.tag_name // empty' <<< "$upstream_release")"
-          upstream_release_notes="$(jq -r '.body // empty' <<< "$upstream_release")"
+          # Query individual fields through gh's jq integration. The full release
+          # response can be truncated by the API/proxy and break local jq parsing.
+          upstream_latest="$(gh api repos/DrJason33564/Vault2FA/releases/latest --jq '.tag_name // empty')"
+          upstream_release_notes="$(gh api repos/DrJason33564/Vault2FA/releases/latest --jq '.body // empty')"
           if [[ -z "$upstream_latest" ]]; then
             echo "Cannot determine upstream release tag."
             exit 1
