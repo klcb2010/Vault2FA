@@ -25,9 +25,26 @@ browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
       }
       case 'saveAccounts': {
         const accounts = Array.isArray(message.accounts) ? message.accounts : [];
+        const currentAccounts = await getLocalAccounts();
+        // A popup can briefly hold its initial empty array while boot/loading is
+        // still in progress. Never let that stale snapshot erase a populated
+        // vault. The only permitted empty write is an explicit last-account
+        // deletion initiated by the user after the confirmation dialog.
+        if(accounts.length === 0 && currentAccounts.length > 0 && message.allowEmpty !== true){
+          await appendDebugInfo('Blocked stale empty account save', {
+            existingCount: currentAccounts.length,
+            incomingCount: 0,
+            senderUrl: String(sender && sender.url || ''),
+          });
+          sendResponse({ success: false, error: '账号列表尚未加载完成，已阻止空列表覆盖。请重新打开扩展后重试。', code: 'STALE_EMPTY_ACCOUNTS' });
+          return;
+        }
         await setLocalAccounts(accounts);
         await touchVaultActivity();
-        await appendDebugInfo('Accounts saved locally', { count: accounts.length });
+        await appendDebugInfo('Accounts saved locally', {
+          count: accounts.length,
+          allowEmpty: message.allowEmpty === true,
+        });
         sendResponse({ success: true, sync: { queued: true }, settings: await getSyncSettings() });
         return;
       }
