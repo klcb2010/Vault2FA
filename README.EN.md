@@ -7,20 +7,25 @@
   <p align="center">
     A secure and simple TOTP/HOTP authenticator add-on for Firefox
   </br>
-  <a href="https://github.com/DrJason33564/Vault2FA/blob/main/README.md" target="blank"><strong>🇨🇳 简体中文</strong></a>&nbsp;&nbsp;|&nbsp;&nbsp;
-  <a href="https://github.com/DrJason33564/Vault2FA/blob/main/README.EN.md" target="blank"><strong>🇺🇸 English</strong></a>
+  <a href="https://github.com/klcb2010/Vault2FA/blob/main/README.md" target="blank"><strong>🇨🇳 简体中文</strong></a>&nbsp;&nbsp;|&nbsp;&nbsp;
+  <a href="https://github.com/klcb2010/Vault2FA/blob/main/README.EN.md" target="blank"><strong>🇺🇸 English</strong></a>
+
+> **This is a modified fork of [DrJason33564/Vault2FA](https://github.com/DrJason33564/Vault2FA), based on upstream v2.10.0.**
+> Cloud sync is backed by **WebDAV** instead of Firefox Sync, the UI defaults to Chinese, and there are a few
+> local fixes (see the Chinese README for details). Releases: https://github.com/klcb2010/Vault2FA/releases
 
 ### Features
 
 - Add accounts manually (TOTP/HOTP)
 - Add accounts by scanning QR codes (`otpauth://`)
 - Optional encrypted local storage (passphrase unlock)
-- Upload backups to the cloud via Firefox Sync with a session ID
+- Upload encrypted vault backups to your own **WebDAV** server, with automatic sync on local changes
 - Manually download cloud data and overwrite local data (with confirmation)
 - Import/export account data via `otpauth://` URIs, json files or QR codes
 - Reorder accounts by dragging them  
 - Support importing account from Google Authenticator and Microsoft Authenticator
-- Recognizes and automatically fills in 2fa input fields based on custom URL matching rules, or call up autofill pop-up through right-click context menu  
+- Recognizes and automatically fills in 2fa input fields based on custom URL matching rules  
+- Optional clock calibration against Cloudflare / Google time sources
 - Right-click to scan QR code images in web pages
 - Full-support for mobile devices
 
@@ -44,10 +49,17 @@
 1. Click the add-on icon and choose **Add Account**
 2. Add an account via **Manual** or **Scan QR**
 3. In **Setting**, you have:
-   - Firefox Sync upload
+   - WebDAV cloud sync
    - Local encryption and vault lock
+   - Current-website code filter
+   - Clock sync
    - Permission Setting
    - Debug mode setting and log downloading
+
+> After installing or updating this fork, allow the add-on to **access data for all websites**.
+> WebDAV talks to an arbitrary server you configure, and autofill injects into arbitrary pages; without the
+> permission WebDAV reports `NetworkError` and autofill silently does nothing. If the prompt does not appear,
+> open Setting and press the WebDAV **Login** button once to trigger it.
   
 ### Migration
 
@@ -69,13 +81,13 @@ Exporting account data from Microsoft Authenticator is a bit more troublesome. S
 
 ### Security Notes
 
-- Keep exported URIs, sync session IDs, and vault passphrases secure  
+- Keep exported URIs, WebDAV credentials, and vault passphrases secure  
 - Losing your passphrase will result in **unrecoverable local data**  
-- It is strongly recommended to keep a local backup of your vault since Firefox Sync is not designed for syncing secrets. Cloud sync
-  therefore may have potential bugs
+- It is strongly recommended to keep a local backup of your vault: a self-hosted WebDAV share is not designed for
+  syncing secrets, and automatic sync also propagates deletions
 
 ### Permission Declaration  
-1. Vault2FA needs "Access your data for all websites" permission to auto fill in input fields in webpages. You can disable this feature in Vault2FA's setting.
+1. Vault2FA needs the "Access your data for all websites" permission to auto fill in input fields in webpages, and to reach the WebDAV server you configure. You can disable autofill in Vault2FA's setting.
 2. Vault2FA will add an option to your right-click menu to scan in-page QR code images. You can disable this feature in Vault2FA's setting.
 
 ### Screenshots

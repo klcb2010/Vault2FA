@@ -1,6 +1,6 @@
 # Vault2FA 魔改版
 
-基于原版 Vault2FA 进行功能调整与增强，当前魔改基础版本：**2.9.8**。
+基于原版 Vault2FA 进行功能调整与增强，当前魔改基础版本：**2.10.0**（构建号见 Release 标题与扩展设置页底部）。
 
 ## 魔改内容
 
@@ -43,11 +43,34 @@
 - 移除网页输入框右键菜单中的“在此处打开自动填充弹窗”选项，保留图片右键二维码扫描功能。
 - 优化移动端 WebDAV 密码输入体验及设置按钮布局。
 
+### 5. 时钟同步
+
+保留上游的在线校时功能，并针对实际网络与权限情况做了增强：
+
+- 时间源：Google（`www.google.com/generate_204`）与 Cloudflare（`cp.cloudflare.com`），可任选 1～3 个。
+- 读取服务器 `Date` 响应头，按往返时延中值计算偏移量；超过最大偏差或时延过高时不采纳。
+- 校时失败后每 60 秒重试一次，不再等待完整的同步间隔（默认 24 小时）。
+- 校时成功后偏移量持久化，生成 TOTP 时使用校准后的时间戳（`Date.now() + offsetMs`）。
+- **权限按需申请**：点击“立即同步”时会请求访问时间源所需的站点权限，被拒会明确提示。
+- **未校准明确提示**：设置面板在未成功校时时显示“⚠ 时间未校准：验证码可能无效”，不会暗示验证码一定有效。
+
+> 国内网络下 Google 时间源通常不可达，建议选择 Cloudflare。Cloudflare 的 `https://cp.cloudflare.com/` 直连返回 204，无需重定向。
+
+### 6. 重要修复记录
+
+- **工具栏图标需要点击两次才弹出**：本地版本曾在 `popup.js` 第一条语句调用调试日志，而该函数会 `browser.runtime.sendMessage` 唤醒休眠的后台事件页；Firefox 在后台启动时会重建扩展的工具栏控件，触发 `ViewHiding` 销毁正在挂载的弹窗，导致第一次点击完全无反应。已移除弹窗在面板显示前的所有 `runtime.sendMessage`，与上游行为一致。
+- **WebDAV 报 `NetworkError when attempting to fetch resource.`**：本地补丁曾把 `manifest.json` 的 `host_permissions` 从 `<all_urls>` 收窄为两个时间源，导致连接任意 WebDAV 服务器都被拦截（同时使一键填入、自动填充失效）。现已恢复 `<all_urls>`，并在 WebDAV 登录点击时按需申请授权。
+- **时钟同步始终失败**：覆盖升级不会自动补授 manifest 中新增的站点权限，表现为 `hostPermissionGranted: false`、`grantedOrigins: []`。已改为在用户点击时调用 `permissions.request` 主动申请。
+
 ## 安装说明
 
 本仓库提供的是魔改源代码，不提供由 Mozilla 签名的安装包。需要自行将构建好的扩展压缩包上传到 [Firefox Add-ons 开发者中心](https://addons.mozilla.org/developers/) 提交签名；签名通过后，下载并安装 Mozilla 签名版本。
 
 也可以在 [扩展版本页面](https://addons.mozilla.org/zh-CN/developers/addon/2d26ddb08f7841948d04/versions) 查看版本及签名状态。
+
+也可以直接从 [GitHub Releases](https://github.com/klcb2010/Vault2FA/releases) 下载未签名的 `Vault2FA.xpi`，在 `about:debugging#/runtime/this-firefox` 中以“临时载入附加组件”的方式加载。
+
+> **首次安装或覆盖升级后，请允许扩展访问所有网站数据。** WebDAV 需要访问你填写的任意服务器，一键填入/自动填充需要注入任意页面。若未授予，WebDAV 会报 `NetworkError`、自动填充会静默失效。没有自动弹出授权时，打开设置点击一次 WebDAV「登录」即可触发申请。
 
 ## 同步使用说明
 
