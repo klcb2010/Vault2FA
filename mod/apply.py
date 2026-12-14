@@ -367,7 +367,7 @@ boot().then(() => {
   debugInfo('Popup boot failed', {
     elapsedMs: Math.round(performance.now() - popupBootStartedAt),
     error: err && err.message ? err.message : String(err),
-    stack: String(err && err.stack || '').split('\\n').slice(0, 8).join('\\n'),
+    stack: String(err && err.stack || '').split('\n').slice(0, 8).join('\n'),
   }).catch(() => {});
   toast(t('popupLoadFailed') + ': ' + (err && err.message ? err.message : String(err)));
 });""")
@@ -539,7 +539,7 @@ popup_source = ROOT / "popup" / "popup.html"
 popup_alias = ROOT / "popup" / "vault2fa-popup.html"
 popup_alias.write_text(popup_source.read_text(encoding="utf-8"), encoding="utf-8")
 patch("manifest.json",
-    '    "default_title": "Vault2FA",\\n    "default_popup": "popup/vault2fa-popup.html"',
+    '    "default_title": "Vault2FA",\n    "default_popup": "popup/vault2fa-popup.html"',
     '    "default_title": "Vault2FA"')
 
 patch("background/background.js",
