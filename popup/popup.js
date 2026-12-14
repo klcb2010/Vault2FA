@@ -1555,25 +1555,40 @@ async function boot(){
     }
   }
   uiTheme = prefs.uiTheme || 'auto';
-  await loadAvailableLanguages();
-  await loadAccountSettings();
+
+  // Language resources and account ordering are independent; load them together.
+  await Promise.all([loadAvailableLanguages(), loadAccountSettings()]);
   const fallbackLocale = DEFAULT_LOCALE_ID;
   await setLanguage(resolveLocaleId(prefs.uiLanguage || fallbackLocale));
   applyTheme();
-  
+
+  // The vault status is the only prerequisite for reading accounts.
   await refreshVaultStatus();
-  await refreshVaultTimerSettings();
-  await loadFeatureSettings();
-  await loadSyncSettings();
-  await loadDebugState();
   if(vaultStatus.encryptionEnabled && !vaultStatus.unlocked){
     accounts = [];
     render();
+    // Populate settings after the locked screen is already visible.
+    Promise.allSettled([
+      refreshVaultTimerSettings(),
+      loadFeatureSettings(),
+      loadSyncSettings(),
+      loadDebugState(),
+    ]);
     return;
   }
+
+  // Show the account list as soon as it is available. Secondary settings are
+  // loaded concurrently and must not delay the first usable popup render.
+  const settingsReady = Promise.allSettled([
+    refreshVaultTimerSettings(),
+    loadFeatureSettings(),
+    loadSyncSettings(),
+    loadDebugState(),
+  ]);
   accounts = await loadAccounts();
   await migrateAccountSequenceIfMissing();
   render();
+  await settingsReady;
 }
 
 async function hasUnlimitedStoragePermission(){
