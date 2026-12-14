@@ -547,6 +547,7 @@ elif popup_manifest_entry in manifest_text:
     manifest_text = manifest_text.replace(popup_manifest_entry, "", 1)
 elif '"default_popup"' in manifest_text:
     raise SystemExit("[mod] unexpected action default_popup value; refusing unsafe manifest rewrite")
+manifest_text = manifest_text.replace('"default_title": "Vault2FA",', '"default_title": "Vault2FA"', 1)
 manifest_path.write_text(manifest_text, encoding="utf-8")
 
 patch("background/background.js",
