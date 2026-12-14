@@ -2621,33 +2621,25 @@ byId('btnDownloadDebug').addEventListener('click', async () => {
 byId('btnUnlock').addEventListener('click', () => unlockWithInput('unlockPassphrase', 'unlockErr'));
 byId('unlockPassphrase').addEventListener('keydown', e => { if(e.key === 'Enter') unlockWithInput('unlockPassphrase', 'unlockErr'); });
 
-// Paint the popup synchronously on the first toolbar click. Do not leave the
-// browser popup blank while storage, locale files, or secondary settings load.
-try {
-  render();
-} catch(err) {
-  console.error('Initial popup render failed', err);
-}
-
+// vault2fa-mod: no runtime message while the popup panel is still opening
 const popupBootStartedAt = performance.now();
-debugInfo('Popup script initialized', {
-  readyState: document.readyState,
-  hasRuntime: !!(browser && browser.runtime),
-}).catch(() => {});
+try {
+  console.info('[Vault2FA] popup script initialized', {
+    readyState: document.readyState,
+    hasRuntime: !!(browser && browser.runtime),
+  });
+} catch(_) {}
 boot().then(() => {
-  debugInfo('Popup boot completed', {
-    elapsedMs: Math.round(performance.now() - popupBootStartedAt),
-    accountCount: accounts.length,
-    visibleAccountCount: visibleAccounts.length,
-    vaultLocked: isVaultLocked(),
-  }).catch(() => {});
+  try {
+    console.info('[Vault2FA] popup boot completed', {
+      elapsedMs: Math.round(performance.now() - popupBootStartedAt),
+      accountCount: accounts.length,
+      visibleAccountCount: visibleAccounts.length,
+      vaultLocked: isVaultLocked(),
+    });
+  } catch(_) {}
 }).catch(err => {
   console.error(err);
-  debugInfo('Popup boot failed', {
-    elapsedMs: Math.round(performance.now() - popupBootStartedAt),
-    error: err && err.message ? err.message : String(err),
-    stack: String(err && err.stack || '').split('\n').slice(0, 8).join('\n'),
-  }).catch(() => {});
   toast(t('popupLoadFailed') + ': ' + (err && err.message ? err.message : String(err)));
 });
 
