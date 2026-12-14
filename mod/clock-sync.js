@@ -149,7 +149,7 @@ async function clearClockSyncOffset() {
 
 async function sampleClockSyncSource(source, maxOffsetMs) {
   const startedAt = Date.now();
-  return new Promise(resolve => {
+  return new Promise(async resolve => {
     let settled = false;
     let xhr;
     const finish = result => {
