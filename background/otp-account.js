@@ -22,7 +22,7 @@ async function getOtpAuthUriSecretFingerprint(uri){
   }
 }
 
-function buildAutofillCodeInfo(account, timestamp = Date.now() + (typeof getOtpClockOffsetSeconds === 'function' ? getOtpClockOffsetSeconds() * 1000 : 0)){
+function buildAutofillCodeInfo(account, timestamp = (typeof getClockSyncTimestamp === 'function' ? getClockSyncTimestamp() : Date.now())){
   const type = account && account.type === 'hotp' ? 'hotp' : 'totp';
   const algorithm = String((account && account.algorithm) || 'SHA1');
   const digits = Math.max(6, Number((account && account.digits) || 6));
@@ -112,11 +112,13 @@ function buildOtpAuthUriForAccount(account){
     .join('&');
   return 'otpauth://' + type + '/' + encodeURIComponent(fullLabel) + '?' + queryString;
 }
-function buildDisplayCodeInfo(account){
+function buildDisplayCodeInfo(account, timestamp = (typeof getClockSyncTimestamp === 'function' ? getClockSyncTimestamp() : Date.now())){
   const id = String(account && account.id || '');
+  const generatedAt = Number.isFinite(Number(timestamp)) ? Number(timestamp) : Date.now();
   try {
-    const adjustedTimestamp = generatedAt + (typeof getOtpClockOffsetSeconds === 'function' ? getOtpClockOffsetSeconds() * 1000 : 0);
-    const info = buildAutofillCodeInfo(account, adjustedTimestamp);
+    // The caller supplies the already-adjusted timestamp. Never apply the
+    // stored offset a second time in the display path.
+    const info = buildAutofillCodeInfo(account, generatedAt);
     return {
       id,
       code: info.code,
@@ -127,13 +129,16 @@ function buildDisplayCodeInfo(account){
       type: info.type,
       digits: info.digits,
       generatedAt,
-      nextRefreshAt: info.type === 'totp' && info.remainingMs != null
-        ? generatedAt + Math.max(1, Number(info.remainingMs || 1))
-        : null,
     };
-  } catch (_) {
+  } catch (error) {
     const isHotp = account && account.type === 'hotp';
     const fallbackPeriod = Math.max(1, Number((account && account.period) || 30));
+    if(typeof appendDebugInfoSafely === 'function'){
+      appendDebugInfoSafely('TOTP display code generation failed', {
+        accountId: id,
+        error: error && error.message ? error.message : String(error),
+      });
+    }
     return {
       id,
       code: '------',
@@ -141,6 +146,7 @@ function buildDisplayCodeInfo(account){
       period: isHotp ? null : fallbackPeriod,
       type: isHotp ? 'hotp' : 'totp',
       digits: Math.max(6, Number((account && account.digits) || 6)),
+      generatedAt,
     };
   }
 }
