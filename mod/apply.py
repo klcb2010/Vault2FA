@@ -3,13 +3,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
-# Keep the canonical UTC-based TOTP clock implementation in mod/ so upstream
-# syncs cannot restore competing legacy clock code or duplicate alarm schedules.
-clock_sync_mod = ROOT / "mod" / "clock-sync.js"
-if not clock_sync_mod.is_file():
-    raise SystemExit("[mod] missing canonical clock implementation: mod/clock-sync.js")
-(ROOT / "background" / "clock-sync.js").write_text(clock_sync_mod.read_text(encoding="utf-8"), encoding="utf-8")
-
 def patch(relative, old, new):
     path = ROOT / relative
     source = path.read_text(encoding="utf-8")
@@ -528,93 +521,5 @@ set_lang_entries("locales/en-US.lang", {
     "noOtpInputCopied": "No input field found; code copied instead",
     "noActiveTab": "Unable to access the current tab",
 })
-
-# Firefox action popups were still failing to open on the first toolbar click.
-# Remove the manifest popup so Firefox dispatches the first click to action.onClicked.
-# Open the same UI in a focused, reusable extension popup window instead.
-patch("manifest.json",
-    '"default_popup": "popup/popup.html"',
-    '"default_popup": "popup/vault2fa-popup.html"')
-popup_source = ROOT / "popup" / "popup.html"
-popup_alias = ROOT / "popup" / "vault2fa-popup.html"
-popup_alias.write_text(popup_source.read_text(encoding="utf-8"), encoding="utf-8")
-manifest_path = ROOT / "manifest.json"
-manifest_text = manifest_path.read_text(encoding="utf-8")
-popup_manifest_entry = '    "default_popup": "popup/vault2fa-popup.html"'
-if popup_manifest_entry + "," in manifest_text:
-    manifest_text = manifest_text.replace(popup_manifest_entry + ",", "", 1)
-elif popup_manifest_entry in manifest_text:
-    manifest_text = manifest_text.replace(popup_manifest_entry, "", 1)
-elif '"default_popup"' in manifest_text:
-    raise SystemExit("[mod] unexpected action default_popup value; refusing unsafe manifest rewrite")
-manifest_text = manifest_text.replace('"default_title": "Vault2FA",', '"default_title": "Vault2FA"', 1)
-manifest_path.write_text(manifest_text, encoding="utf-8")
-
-patch("background/background.js",
-    "browser.runtime.onMessage.addListener((message, sender, sendResponse) => {",
-    """// Handle the toolbar click directly instead of relying on Firefox's native
-// action-popup lifecycle, which was requiring a second click on the affected setup.
-let vault2faToolbarWindowId = null;
-let vault2faToolbarOpenTask = null;
-
-async function openVault2faToolbarWindow(){
-  if(vault2faToolbarWindowId === null){
-    const saved = await browser.storage.local.get('vault2faToolbarWindowId');
-    const savedId = saved && saved.vault2faToolbarWindowId;
-    if(Number.isInteger(savedId)) vault2faToolbarWindowId = savedId;
-  }
-
-  if(vault2faToolbarWindowId !== null){
-    try {
-      await browser.windows.update(vault2faToolbarWindowId, { focused:true });
-      await appendDebugInfoSafely('Toolbar action focused existing popup window', {
-        windowId:vault2faToolbarWindowId
-      });
-      return;
-    } catch (_) {
-      vault2faToolbarWindowId = null;
-      await browser.storage.local.remove('vault2faToolbarWindowId');
-    }
-  }
-
-  const created = await browser.windows.create({
-    url:browser.runtime.getURL('popup/vault2fa-popup.html'),
-    type:'popup',
-    width:400,
-    height:620,
-    focused:true
-  });
-  vault2faToolbarWindowId = created.id;
-  await browser.storage.local.set({ vault2faToolbarWindowId:created.id });
-  await appendDebugInfoSafely('Toolbar action opened popup window', {
-    windowId:created.id,
-    width:400,
-    height:620
-  });
-}
-
-if(browser.action && browser.action.onClicked){
-  browser.action.onClicked.addListener(() => {
-    if(vault2faToolbarOpenTask) return;
-    vault2faToolbarOpenTask = openVault2faToolbarWindow()
-      .catch(async err => {
-        await appendDebugInfoSafely('Toolbar action popup window failed', {
-          error:err && err.message ? err.message : String(err)
-        });
-        console.error('[Vault2FA] toolbar popup window failed', err);
-      })
-      .finally(() => { vault2faToolbarOpenTask = null; });
-  });
-}
-
-if(browser.windows && browser.windows.onRemoved){
-  browser.windows.onRemoved.addListener(windowId => {
-    if(windowId !== vault2faToolbarWindowId) return;
-    vault2faToolbarWindowId = null;
-    browser.storage.local.remove('vault2faToolbarWindowId').catch(() => {});
-  });
-}
-
-browser.runtime.onMessage.addListener((message, sender, sendResponse) => {""")
 
 print("[mod] Firefox ID, Chinese default, current-site OTP filter, click-to-fill and single-click toolbar window installed")
