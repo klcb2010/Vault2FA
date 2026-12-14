@@ -161,16 +161,25 @@ async function sampleClockSyncSource(source, maxOffsetMs) {
       const sourceUrl = CLOCK_SYNC_SOURCES[source];
       const originPattern = new URL(sourceUrl).origin + '/*';
       let hostPermissionGranted = null;
+      let allUrlsPermissionGranted = null;
+      let grantedOrigins = [];
       try {
-        hostPermissionGranted = browser.permissions && typeof browser.permissions.contains === 'function'
-          ? await browser.permissions.contains({ origins: [originPattern] })
-          : null;
+        if (browser.permissions && typeof browser.permissions.contains === 'function') {
+          hostPermissionGranted = await browser.permissions.contains({ origins: [originPattern] });
+          allUrlsPermissionGranted = await browser.permissions.contains({ origins: ['<all_urls>'] });
+        }
+        if (browser.permissions && typeof browser.permissions.getAll === 'function') {
+          const granted = await browser.permissions.getAll();
+          grantedOrigins = Array.isArray(granted.origins) ? granted.origins.slice() : [];
+        }
       } catch (_) {}
       const manifestHostPermissions = (browser.runtime.getManifest().host_permissions || []).slice();
       await appendDebugInfoSafely('Clock sync permission diagnostic', {
         source,
         originPattern,
         hostPermissionGranted,
+        allUrlsPermissionGranted,
+        grantedOrigins,
         manifestHostPermissions,
       });
       // Match the known-good Authenticator Firefox implementation:
