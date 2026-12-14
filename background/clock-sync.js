@@ -87,6 +87,9 @@ async function getClockSyncTimestampInfo(){
 function nextClockSyncAt(settings, state, now){
   // A wall clock jump backwards must not postpone the next attempt indefinitely.
   if(!Number.isFinite(state.lastSyncAt) || state.lastSyncAt > now) return now;
+  // Failed syncs must be retried promptly; never wait the full configured
+  // interval (which may be 24 hours) while the extension has no valid offset.
+  if(state.lastSyncResult !== 'success') return state.lastSyncAt + 60_000;
   return state.lastSyncAt + settings.intervalMinutes * 60000;
 }
 
