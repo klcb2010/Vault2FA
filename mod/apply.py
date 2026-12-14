@@ -3,6 +3,13 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
+# Keep the canonical UTC-based TOTP clock implementation in mod/ so upstream
+# syncs cannot restore the previous competing clock implementations.
+clock_sync_mod = ROOT / "mod" / "clock-sync.js"
+if not clock_sync_mod.is_file():
+    raise SystemExit("[mod] missing canonical clock implementation: mod/clock-sync.js")
+(ROOT / "background" / "clock-sync.js").write_text(clock_sync_mod.read_text(encoding="utf-8"), encoding="utf-8")
+
 def patch(relative, old, new):
     path = ROOT / relative
     source = path.read_text(encoding="utf-8")
