@@ -431,6 +431,62 @@ patch("popup/popup.html",
       </label>
       <button class="settings-menu-item" type="button" data-settings-section="permission">''')
 
+# Request clock-sync provider access at runtime. Firefox may not grant newly
+# added host permissions automatically to an already-installed MV3 extension.
+import json
+manifest_path = ROOT / "manifest.json"
+manifest_data = json.loads(manifest_path.read_text(encoding="utf-8"))
+clock_origins = ["https://www.google.com/*", "https://cp.cloudflare.com/*"]
+existing_hosts = manifest_data.get("host_permissions", [])
+manifest_data["host_permissions"] = [
+    host for host in existing_hosts
+    if host not in clock_origins and host != "<all_urls>"
+]
+if not manifest_data["host_permissions"]:
+    manifest_data.pop("host_permissions", None)
+optional_hosts = manifest_data.get("optional_host_permissions", [])
+manifest_data["optional_host_permissions"] = list(dict.fromkeys(optional_hosts + clock_origins))
+manifest_path.write_text(json.dumps(manifest_data, ensure_ascii=False, indent=2) + "\\n", encoding="utf-8")
+
+# Ask for the selected provider permissions directly from the settings click.
+patch("popup/popup.js",
+    '  "clockSyncActionFailed": "Could not update clock sync. Try again.",',
+    '''  "clockSyncActionFailed": "Could not update clock sync. Try again.",
+  "clockSyncPermissionRequired": "Allow Vault2FA to access the selected time sources when Firefox asks, then sync again.",
+  "clockSyncPermissionDenied": "Website access was not granted. Clock sync cannot contact the selected time sources.",''')
+patch("popup/popup.js",
+    """byId('clockSyncForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  if(clockSyncBusy) return;""",
+    """async function requestClockSyncHostPermissions(sources){
+  const origins = [...new Set(sources.map(source => ({
+    google: 'https://www.google.com/*',
+    cloudflare: 'https://cp.cloudflare.com/*',
+  })[source]).filter(Boolean))];
+  if(!origins.length) return true;
+  if(await browser.permissions.contains({ origins })) return true;
+  showClockSyncError('clockSyncPermissionRequired');
+  const accepted = await browser.permissions.request({ origins });
+  if(!accepted){
+    showClockSyncError('clockSyncPermissionDenied');
+    return false;
+  }
+  return browser.permissions.contains({ origins });
+}
+
+byId('clockSyncForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  if(clockSyncBusy) return;""")
+patch("popup/popup.js",
+    """  try {
+    if(!syncNow || JSON.stringify(settings) !== JSON.stringify(clockSyncSettings)){""",
+    """  try {
+    if(settings.enabled || syncNow){
+      const granted = await requestClockSyncHostPermissions(settings.sources);
+      if(!granted) return;
+    }
+    if(!syncNow || JSON.stringify(settings) !== JSON.stringify(clockSyncSettings)){""")
+
 # Preserve detailed diagnostics for Firefox host-permission and transport failures.
 clock_diag_path = ROOT / "background" / "clock-sync.js"
 clock_diag_source = clock_diag_path.read_text(encoding="utf-8")
