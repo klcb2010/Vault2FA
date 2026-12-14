@@ -335,6 +335,14 @@ for marker in site_filter_markers:
     if count != 1:
         raise SystemExit(f"[mod] expected exactly one popup helper {marker!r}, found {count}")
 
+# A confirmed deletion of the final account is an intentional empty save.
+# Keep the background stale-empty guard for every other caller.
+patch("popup/popup.js",
+    """      accounts.splice(index, 1);
+      await persistAndRender();""",
+    """      accounts.splice(index, 1);
+      await persistAndRender({ allowEmpty: accounts.length === 0 });""")
+
 # Record popup startup failures and completion so a toolbar click can be
 # distinguished from a popup page that opened but failed during initialization.
 patch("popup/popup.js",
