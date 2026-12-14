@@ -529,13 +529,84 @@ set_lang_entries("locales/en-US.lang", {
     "noActiveTab": "Unable to access the current tab",
 })
 
-# Work around Firefox action-popup instances that intermittently render as a 1x1 panel.
-# A distinct popup document path avoids reusing the problematic cached popup URL.
+# Firefox action popups were still failing to open on the first toolbar click.
+# Remove the manifest popup so Firefox dispatches the first click to action.onClicked.
+# Open the same UI in a focused, reusable extension popup window instead.
 patch("manifest.json",
     '"default_popup": "popup/popup.html"',
     '"default_popup": "popup/vault2fa-popup.html"')
 popup_source = ROOT / "popup" / "popup.html"
 popup_alias = ROOT / "popup" / "vault2fa-popup.html"
 popup_alias.write_text(popup_source.read_text(encoding="utf-8"), encoding="utf-8")
+patch("manifest.json",
+    '    "default_popup": "popup/vault2fa-popup.html",\\n',
+    '')
 
-print("[mod] Firefox ID, Chinese default, current-site OTP filter and click-to-fill installed")
+patch("background/background.js",
+    "browser.runtime.onMessage.addListener((message, sender, sendResponse) => {",
+    """// Handle the toolbar click directly instead of relying on Firefox's native
+// action-popup lifecycle, which was requiring a second click on the affected setup.
+let vault2faToolbarWindowId = null;
+let vault2faToolbarOpenTask = null;
+
+async function openVault2faToolbarWindow(){
+  if(vault2faToolbarWindowId === null){
+    const saved = await browser.storage.local.get('vault2faToolbarWindowId');
+    const savedId = saved && saved.vault2faToolbarWindowId;
+    if(Number.isInteger(savedId)) vault2faToolbarWindowId = savedId;
+  }
+
+  if(vault2faToolbarWindowId !== null){
+    try {
+      await browser.windows.update(vault2faToolbarWindowId, { focused:true });
+      await appendDebugInfoSafely('Toolbar action focused existing popup window', {
+        windowId:vault2faToolbarWindowId
+      });
+      return;
+    } catch (_) {
+      vault2faToolbarWindowId = null;
+      await browser.storage.local.remove('vault2faToolbarWindowId');
+    }
+  }
+
+  const created = await browser.windows.create({
+    url:browser.runtime.getURL('popup/vault2fa-popup.html'),
+    type:'popup',
+    width:400,
+    height:620,
+    focused:true
+  });
+  vault2faToolbarWindowId = created.id;
+  await browser.storage.local.set({ vault2faToolbarWindowId:created.id });
+  await appendDebugInfoSafely('Toolbar action opened popup window', {
+    windowId:created.id,
+    width:400,
+    height:620
+  });
+}
+
+if(browser.action && browser.action.onClicked){
+  browser.action.onClicked.addListener(() => {
+    if(vault2faToolbarOpenTask) return;
+    vault2faToolbarOpenTask = openVault2faToolbarWindow()
+      .catch(async err => {
+        await appendDebugInfoSafely('Toolbar action popup window failed', {
+          error:err && err.message ? err.message : String(err)
+        });
+        console.error('[Vault2FA] toolbar popup window failed', err);
+      })
+      .finally(() => { vault2faToolbarOpenTask = null; });
+  });
+}
+
+if(browser.windows && browser.windows.onRemoved){
+  browser.windows.onRemoved.addListener(windowId => {
+    if(windowId !== vault2faToolbarWindowId) return;
+    vault2faToolbarWindowId = null;
+    browser.storage.local.remove('vault2faToolbarWindowId').catch(() => {});
+  });
+}
+
+browser.runtime.onMessage.addListener((message, sender, sendResponse) => {""")
+
+print("[mod] Firefox ID, Chinese default, current-site OTP filter, click-to-fill and single-click toolbar window installed")
