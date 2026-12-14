@@ -1225,19 +1225,30 @@ async function parseImportData(raw){
   return { parsed: Array.isArray(resp.parsed) ? resp.parsed : [], fail: Number(resp.fail || 0), inputType: resp.inputType || 'unknown' };
 }
 
-async function saveAccounts(){
-  const resp = await sendMessage({ action:'saveAccounts', accounts });
+async function saveAccounts(options = {}){
+  const resp = await sendMessage({
+    action:'saveAccounts',
+    accounts,
+    allowEmpty: options.allowEmpty === true,
+  });
+  if(!resp || resp.success === false){
+    if(resp && resp.code === 'STALE_EMPTY_ACCOUNTS'){
+      accounts = await loadAccounts();
+      render();
+    }
+    throw new Error((resp && resp.error) || 'Could not save accounts.');
+  }
   updateSyncBadgeFromResponse(resp);
 }
 
-async function persistAndRender(){
+async function persistAndRender(options = {}){
   const ids = new Set(accounts.map(acc => String(acc.id)));
   const seq = (accountSettings && accountSettings.sequence) || {};
   for(const id of Object.keys(seq)){
     if(!ids.has(id)) delete seq[id];
   }
   accountSettings.sequence = normalizeSequence(seq);
-  await saveAccounts();
+  await saveAccounts(options);
   await persistAccountSettings();
   render();
 }
