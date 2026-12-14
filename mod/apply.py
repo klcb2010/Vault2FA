@@ -475,6 +475,20 @@ patch("popup/popup.js",
   return granted;
 }""")
 
+# Retry failed time sync every minute instead of waiting the full configured interval.
+patch("background/clock-sync.js",
+    """function nextClockSyncAt(settings, state, now){
+  // A wall clock jump backwards must not postpone the next attempt indefinitely.
+  if(!Number.isFinite(state.lastSyncAt) || state.lastSyncAt > now) return now;
+  return state.lastSyncAt + settings.intervalMinutes * 60000;
+}""",
+    """function nextClockSyncAt(settings, state, now){
+  // A wall clock jump backwards must not postpone the next attempt indefinitely.
+  if(!Number.isFinite(state.lastSyncAt) || state.lastSyncAt > now) return now;
+  if(state.lastSyncResult !== 'success') return state.lastSyncAt + 60_000;
+  return state.lastSyncAt + settings.intervalMinutes * 60000;
+}""")
+
 # Preserve detailed diagnostics for Firefox host-permission and transport failures.
 clock_diag_path = ROOT / "background" / "clock-sync.js"
 clock_diag_source = clock_diag_path.read_text(encoding="utf-8")
