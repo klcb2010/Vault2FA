@@ -529,4 +529,13 @@ set_lang_entries("locales/en-US.lang", {
     "noActiveTab": "Unable to access the current tab",
 })
 
+# Work around Firefox action-popup instances that intermittently render as a 1x1 panel.
+# A distinct popup document path avoids reusing the problematic cached popup URL.
+patch("manifest.json",
+    '"default_popup": "popup/popup.html"',
+    '"default_popup": "popup/vault2fa-popup.html"')
+popup_source = ROOT / "popup" / "popup.html"
+popup_alias = ROOT / "popup" / "vault2fa-popup.html"
+popup_alias.write_text(popup_source.read_text(encoding="utf-8"), encoding="utf-8")
+
 print("[mod] Firefox ID, Chinese default, current-site OTP filter and click-to-fill installed")
