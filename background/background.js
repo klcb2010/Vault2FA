@@ -172,7 +172,30 @@ browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
         if(!parsed.accounts.length) throw new Error('No QR code data was found.');
         const existing = await getLocalAccounts();
         const rawUriSecretFingerprint = await getOtpAuthUriSecretFingerprint(message.payload || '');
-        const importedDiagnostics = await Promise.all(parsed.accounts.map(async account => ({
+        const identityKey = async account => JSON.stringify({
+          issuer: String(account.issuer || '').trim().toLowerCase(),
+          label: String(account.label || '').trim().toLowerCase(),
+          type: account.type === 'hotp' ? 'hotp' : 'totp',
+          algorithm: String(account.algorithm || 'SHA1').toUpperCase(),
+          digits: Number(account.digits || 6),
+          period: account.type === 'hotp' ? null : Number(account.period || 30),
+          counter: account.type === 'hotp' ? Number(account.counter || 0) : null,
+          secret: await getAccountSecretFingerprint(account),
+        });
+        const known = new Set();
+        for(const account of existing) known.add(await identityKey(account));
+        const imported = [];
+        const skipped = [];
+        for(const account of parsed.accounts){
+          const key = await identityKey(account);
+          if(known.has(key)){
+            skipped.push(account);
+            continue;
+          }
+          known.add(key);
+          imported.push(account);
+        }
+        const importedDiagnostics = await Promise.all(imported.map(async account => ({
           id: String(account.id || ''),
           issuer: String(account.issuer || ''),
           label: String(account.label || ''),
@@ -185,10 +208,10 @@ browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
             ? rawUriSecretFingerprint === await getAccountSecretFingerprint(account)
             : null,
         })));
-        const merged = existing.concat(parsed.accounts);
-        await setLocalAccounts(merged);
-        const persisted = await getLocalAccounts();
-        const persistedDiagnostics = await Promise.all(parsed.accounts.map(async account => {
+        const merged = existing.concat(imported);
+        if(imported.length) await setLocalAccounts(merged);
+        const persisted = imported.length ? await getLocalAccounts() : existing;
+        const persistedDiagnostics = await Promise.all(imported.map(async account => {
           const stored = persisted.find(item => String(item.id) === String(account.id));
           return {
             id: String(account.id || ''),
@@ -200,6 +223,7 @@ browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
           rawUriSecretFingerprint,
           imported: importedDiagnostics,
           persisted: persistedDiagnostics,
+          skippedDuplicateCount: skipped.length,
           fingerprintsMatch: importedDiagnostics.every((item, index) =>
             item.secretFingerprint === persistedDiagnostics[index].secretFingerprint &&
             persistedDiagnostics[index].foundAfterSave
@@ -208,21 +232,22 @@ browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
         await touchVaultActivity();
         const sync = { queued: true };
         await appendDebugInfo('addAccountsFromQrPayload stored successfully', {
-          importedCount: parsed.accounts.length,
+          importedCount: imported.length,
+          skippedDuplicateCount: skipped.length,
           failedCount: parsed.fail,
           totalAccounts: merged.length,
         });
         sendResponse({
           success: true,
-          accounts: parsed.accounts,
-          importedCount: parsed.accounts.length,
+          accounts: imported,
+          importedCount: imported.length,
+          skippedDuplicateCount: skipped.length,
           failedCount: parsed.fail,
           sync,
           settings: await getSyncSettings(),
         });
         return;
       }
-
       case 'importAccountsFromJson': {
         sendResponse(await importJsonTransfer(message));
         return;
