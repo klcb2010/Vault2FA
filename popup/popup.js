@@ -1036,12 +1036,12 @@ async function fillAccountInActiveTab(account){
   try {
     await browser.scripting.insertCSS({
       target:{ tabId:currentSiteTabId, allFrames:false },
-      files:['autofill/autofill.css']
+      files:['/autofill/autofill.css']
     });
     fillStage = 'executeScript';
     await browser.scripting.executeScript({
       target:{ tabId:currentSiteTabId, allFrames:false },
-      files:['third-party/polyfill.min.js','locales/i18n.js','autofill/autofill-content.js']
+      files:['/third-party/polyfill.min.js','/locales/i18n.js','/autofill/autofill-content.js']
     });
     fillStage = 'sendMessage';
     const response = await browser.tabs.sendMessage(currentSiteTabId, {

@@ -995,7 +995,39 @@ NEW_FILL_ACCOUNT = """async function fillAccountInActiveTab(account){
   }
 }"""
 
-patch("popup/popup.js", OLD_FILL_ACCOUNT, NEW_FILL_ACCOUNT)
+# Firefox resolves scripting files relative to the caller document (context.uri),
+# not the extension root: from popup/popup.html "autofill/autofill.css" turned
+# into /popup/autofill/autofill.css and the injection failed with the generic
+# "An unexpected error occurred". Use root-absolute paths everywhere.
+NEW_FILL_ACCOUNT_V43 = NEW_FILL_ACCOUNT.replace(
+    "files:['autofill/autofill.css']",
+    "files:['/autofill/autofill.css']").replace(
+    "files:['third-party/polyfill.min.js','locales/i18n.js','autofill/autofill-content.js']",
+    "files:['/third-party/polyfill.min.js','/locales/i18n.js','/autofill/autofill-content.js']")
+
+popup_js_path = ROOT / "popup/popup.js"
+popup_js_source = popup_js_path.read_text(encoding="utf-8")
+if NEW_FILL_ACCOUNT_V43 in popup_js_source:
+    pass
+elif NEW_FILL_ACCOUNT in popup_js_source:
+    popup_js_path.write_text(popup_js_source.replace(NEW_FILL_ACCOUNT, NEW_FILL_ACCOUNT_V43, 1), encoding="utf-8")
+elif OLD_FILL_ACCOUNT in popup_js_source:
+    popup_js_path.write_text(popup_js_source.replace(OLD_FILL_ACCOUNT, NEW_FILL_ACCOUNT_V43, 1), encoding="utf-8")
+else:
+    raise SystemExit("[mod] fillAccountInActiveTab anchor not found")
+
+patch("background/autofill-background.js",
+    "    files: ['autofill/autofill.css'],",
+    "    files: ['/autofill/autofill.css'],")
+patch("background/autofill-background.js",
+    "    files: ['third-party/polyfill.min.js', 'locales/i18n.js', 'autofill/autofill-content.js'],",
+    "    files: ['/third-party/polyfill.min.js', '/locales/i18n.js', '/autofill/autofill-content.js'],")
+patch("background/qr-background.js",
+    "files: ['autofill/autofill.css', 'qr/inpage-qr.css']",
+    "files: ['/autofill/autofill.css', '/qr/inpage-qr.css']")
+patch("background/qr-background.js",
+    "      'third-party/polyfill.min.js', 'locales/i18n.js', 'third-party/jsQR.js', 'qr/decoder.js', 'qr/inpage-qr.js',",
+    "      '/third-party/polyfill.min.js', '/locales/i18n.js', '/third-party/jsQR.js', '/qr/decoder.js', '/qr/inpage-qr.js',")
 
 # Keep local UI strings stable across clean upstream release syncs.
 def set_lang_entries(relative, entries):

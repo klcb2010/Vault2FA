@@ -69,11 +69,11 @@ async function shouldInjectAutofillForHostname(hostname){
 async function injectAutofillAssets(tabId){
   await browser.scripting.insertCSS({
     target: { tabId, allFrames: false },
-    files: ['autofill/autofill.css'],
+    files: ['/autofill/autofill.css'],
   });
   await browser.scripting.executeScript({
     target: { tabId, allFrames: false },
-    files: ['third-party/polyfill.min.js', 'locales/i18n.js', 'autofill/autofill-content.js'],
+    files: ['/third-party/polyfill.min.js', '/locales/i18n.js', '/autofill/autofill-content.js'],
   });
 }
 async function maybeInjectAutofillForTab(tabId, url){

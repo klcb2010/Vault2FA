@@ -63,9 +63,9 @@ async function openInpageQrScanner(info, tab){
   const frameId = Number.isInteger(info.frameId) ? info.frameId : 0;
   const target = { tabId: tab.id, frameIds: [frameId] };
   try {
-    await browser.scripting.insertCSS({ target, files: ['autofill/autofill.css', 'qr/inpage-qr.css'] });
+    await browser.scripting.insertCSS({ target, files: ['/autofill/autofill.css', '/qr/inpage-qr.css'] });
     await browser.scripting.executeScript({ target, files: [
-      'third-party/polyfill.min.js', 'locales/i18n.js', 'third-party/jsQR.js', 'qr/decoder.js', 'qr/inpage-qr.js',
+      '/third-party/polyfill.min.js', '/locales/i18n.js', '/third-party/jsQR.js', '/qr/decoder.js', '/qr/inpage-qr.js',
     ] });
     for(const [key, value] of contextQrRequests){
       if(value.expires < Date.now() || (value.tabId === tab.id && value.frameId === frameId)) contextQrRequests.delete(key);
