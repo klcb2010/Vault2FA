@@ -13,6 +13,11 @@ function getOtpClockOffsetSeconds(){
   return Number.isFinite(otpClockOffsetSeconds) ? otpClockOffsetSeconds : 0;
 }
 
+// All TOTP entry points must use this single adjusted Unix timestamp.
+function getClockSyncTimestamp(){
+  return Date.now() + getOtpClockOffsetSeconds() * 1000;
+}
+
 async function loadStoredOtpClockOffset(){
   try {
     const stored = await browser.storage.local.get([
