@@ -522,4 +522,4 @@ set_lang_entries("locales/en-US.lang", {
     "noActiveTab": "Unable to access the current tab",
 })
 
-print("[mod] Firefox ID, Chinese default, current-site OTP filter, click-to-fill and single-click toolbar window installed")
+print("[mod] Firefox ID, Chinese default, current-site OTP filter and click-to-fill installed; upstream clock sync and native popup preserved")
