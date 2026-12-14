@@ -201,14 +201,19 @@ async function performClockSync(settings, previousState, trigger) {
     selectedOffset = offsets.length % 2
       ? offsets[middle] : (offsets[middle - 1] + offsets[middle]) / 2;
   }
+  const syncSucceeded = offsets.length > 0;
   const state = {
-    offsetMs: selectedOffset == null
-      ? (Number.isFinite(previousState.offsetMs) ? previousState.offsetMs : 0)
-      : Math.round(selectedOffset),
-    lastSyncAt: Date.now(),
-    lastSyncResult: offsets.length ? 'success' : 'failed',
-    source: accepted.map(sample => sample.source).join(',') || null,
-    acceptedSources: accepted.map(sample => sample.source),
+    offsetMs: syncSucceeded
+      ? Math.round(selectedOffset)
+      : (Number.isFinite(previousState.offsetMs) ? previousState.offsetMs : 0),
+    // Preserve the last successful calibration timestamp after a transient
+    // network failure; failed attempts must not make a good offset look new.
+    lastSyncAt: syncSucceeded ? Date.now() : previousState.lastSyncAt,
+    lastSyncResult: syncSucceeded ? 'success' : (previousState.lastSyncResult === 'success' ? 'success' : 'failed'),
+    lastAttemptAt: Date.now(),
+    lastAttemptResult: syncSucceeded ? 'success' : 'failed',
+    source: syncSucceeded ? (accepted.map(sample => sample.source).join(',') || null) : previousState.source,
+    acceptedSources: syncSucceeded ? accepted.map(sample => sample.source) : (previousState.acceptedSources || []),
     failures: samples.filter(sample => sample.reason !== 'accepted').map(sample => ({
       source: sample.source, reason: sample.reason, status: sample.status || null,
     })),
