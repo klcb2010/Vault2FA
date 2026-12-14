@@ -540,7 +540,7 @@ popup_alias = ROOT / "popup" / "vault2fa-popup.html"
 popup_alias.write_text(popup_source.read_text(encoding="utf-8"), encoding="utf-8")
 manifest_path = ROOT / "manifest.json"
 manifest_text = manifest_path.read_text(encoding="utf-8")
-popup_manifest_line = '    "default_popup": "popup/vault2fa-popup.html",\\n'
+popup_manifest_line = '    "default_popup": "popup/vault2fa-popup.html",\n'
 if popup_manifest_line in manifest_text:
     manifest_text = manifest_text.replace(popup_manifest_line, "", 1)
 elif '"default_popup"' in manifest_text:
