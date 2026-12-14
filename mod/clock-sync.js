@@ -90,9 +90,16 @@ async function getClockSyncTimestampInfo() {
   const fresh = state.lastSyncResult === 'success' && age >= 0 && age <= 7 * 24 * 60 * 60 * 1000;
   const offsetMs = fresh && Number.isFinite(state.offsetMs) ? state.offsetMs : 0;
   clockSyncOffsetMs = offsetMs;
+  // Match the reference Authenticator implementation exactly: it rounds
+  // Unix epoch milliseconds to the nearest whole second before deriving TOTP.
+  // This prevents sub-second rounding differences at 30-second boundaries.
+  const systemTimestamp = Date.now();
+  const adjustedTimestamp = systemTimestamp + offsetMs;
+  const timestamp = Math.round(adjustedTimestamp / 1000) * 1000;
   return {
-    timestamp: Date.now() + offsetMs,
-    systemTimestamp: Date.now(),
+    timestamp,
+    systemTimestamp,
+    timestampRounding: 'nearest-second-authenticator-compatible',
     offsetMs,
     offsetSource: fresh ? 'clockSyncState' : 'system-clock',
     lastSyncAt: Number.isFinite(state.lastSyncAt) ? state.lastSyncAt : null,
@@ -151,11 +158,26 @@ async function sampleClockSyncSource(source, maxOffsetMs) {
       resolve(result);
     };
     try {
+      const sourceUrl = CLOCK_SYNC_SOURCES[source];
+      const originPattern = new URL(sourceUrl).origin + '/*';
+      let hostPermissionGranted = null;
+      try {
+        hostPermissionGranted = browser.permissions && typeof browser.permissions.contains === 'function'
+          ? await browser.permissions.contains({ origins: [originPattern] })
+          : null;
+      } catch (_) {}
+      const manifestHostPermissions = (browser.runtime.getManifest().host_permissions || []).slice();
+      await appendDebugInfoSafely('Clock sync permission diagnostic', {
+        source,
+        originPattern,
+        hostPermissionGranted,
+        manifestHostPermissions,
+      });
       // Match the known-good Authenticator Firefox implementation:
       // anonymous XMLHttpRequest (mozAnon) to Google's generate_204 endpoint.
       // Firefox extension fetch() was consistently failing with NetworkError.
       xhr = new XMLHttpRequest({ mozAnon: true });
-      xhr.open('HEAD', CLOCK_SYNC_SOURCES[source], true);
+      xhr.open('HEAD', sourceUrl, true);
       xhr.timeout = CLOCK_SYNC_TIMEOUT_MS;
       xhr.onreadystatechange = () => {
         if (xhr.readyState !== XMLHttpRequest.DONE) return;
