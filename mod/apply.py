@@ -476,13 +476,16 @@ patch("popup/popup.js",
 }""")
 
 # Retry failed time sync every minute instead of waiting the full configured interval.
-patch("background/clock-sync.js",
-    """function nextClockSyncAt(settings, state, now){
+clock_retry_path = ROOT / "background" / "clock-sync.js"
+clock_retry_source = clock_retry_path.read_text(encoding="utf-8")
+if "if(state.lastSyncResult !== 'success') return state.lastSyncAt + 60_000;" not in clock_retry_source:
+    patch("background/clock-sync.js",
+        """function nextClockSyncAt(settings, state, now){
   // A wall clock jump backwards must not postpone the next attempt indefinitely.
   if(!Number.isFinite(state.lastSyncAt) || state.lastSyncAt > now) return now;
   return state.lastSyncAt + settings.intervalMinutes * 60000;
 }""",
-    """function nextClockSyncAt(settings, state, now){
+        """function nextClockSyncAt(settings, state, now){
   // A wall clock jump backwards must not postpone the next attempt indefinitely.
   if(!Number.isFinite(state.lastSyncAt) || state.lastSyncAt > now) return now;
   if(state.lastSyncResult !== 'success') return state.lastSyncAt + 60_000;
