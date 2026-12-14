@@ -148,12 +148,27 @@ async function sampleClockSyncSource(source, maxOffsetMs){
     const offsetMs = serverTimeMs - (startWallMs + rttMs / 2);
     if(Math.abs(offsetMs) > maxOffsetMs) return { ...sample, offsetMs: Math.round(offsetMs), reason: 'offset_limit' };
     return { ...sample, offsetMs, reason: 'accepted' };
-  } catch (_) {
-    return {
+  } catch (error) {
+    let permission = null;
+    let grantedOrigins = [];
+    try {
+      const originPattern = new URL(CLOCK_SYNC_SOURCES[source]).origin + '/*';
+      permission = await browser.permissions.contains({ origins: [originPattern] });
+      const all = await browser.permissions.getAll();
+      grantedOrigins = Array.isArray(all.origins) ? all.origins : [];
+    } catch (_) {}
+    const details = {
       source,
+      originPattern: new URL(CLOCK_SYNC_SOURCES[source]).origin + '/*',
+      hostPermissionGranted: permission,
+      grantedOrigins,
       rttMs: Math.round(performance.now() - startMonotonicMs),
       reason: controller.signal.aborted ? 'timeout' : 'network_error',
+      errorName: error && error.name ? error.name : null,
+      errorMessage: error && error.message ? error.message : String(error),
     };
+    await appendDebugInfoSafely('Clock sync transport diagnostic', details);
+    return details;
   } finally {
     clearTimeout(timeout);
   }
