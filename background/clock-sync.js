@@ -268,78 +268,98 @@ async function loadStoredOtpClockOffset(){
 const otpClockOffsetReady = loadStoredOtpClockOffset();
 
 async function syncOtpClockWithGoogle(){
-  const controller = new AbortController();
-  const requestStartedAt = Date.now();
-  const timeout = setTimeout(() => controller.abort(), 5000);
-  try {
-    const response = await fetch('https://www.google.com/generate_204', {
-      method: 'HEAD',
-      cache: 'no-store',
-      credentials: 'omit',
-      signal: controller.signal,
-    });
-    const responseReceivedAt = Date.now();
-    const dateHeader = response.headers.get('date');
-    if(!dateHeader) throw new Error('Google time response did not include a Date header.');
-    const serverTime = new Date(dateHeader).getTime();
-    if(!Number.isFinite(serverTime)) throw new Error('Google returned an invalid Date header.');
-
-    // HTTP Date has one-second precision. Use the request midpoint to reduce
-    // the effect of network latency on the measured clock offset.
-    const roundTripMs = Math.max(0, responseReceivedAt - requestStartedAt);
-    const clientMidpoint = requestStartedAt + roundTripMs / 2;
-    const offset = Math.round((serverTime - clientMidpoint) / 1000);
-    const diagnostic = {
-      dateHeader,
-      serverTimeIso: new Date(serverTime).toISOString(),
-      requestStartedAt,
-      requestStartedAtIso: new Date(requestStartedAt).toISOString(),
-      responseReceivedAt,
-      responseReceivedAtIso: new Date(responseReceivedAt).toISOString(),
-      roundTripMs,
-      clientMidpointIso: new Date(clientMidpoint).toISOString(),
-      offsetSeconds: offset,
-    };
-
-    if(Math.abs(offset) > 300){
-      if(typeof appendDebugInfo === 'function'){
-        await appendDebugInfo('TOTP clock synchronization rejected', {
-          ...diagnostic,
-          reason: 'clock_too_far_off',
-          storedOffsetSeconds: getOtpClockOffsetSeconds(),
-        }).catch(() => {});
-      }
-      return { success: false, reason: 'clock_too_far_off', offset };
-    }
-
-    otpClockOffsetSeconds = offset;
-    await browser.storage.local.set({
-      [OTP_CLOCK_OFFSET_KEY]: offset,
-      otpClockLastSyncedAt: responseReceivedAt,
-    });
-    otpClockLastSyncedAt = responseReceivedAt;
-    if(typeof appendDebugInfo === 'function'){
-      await appendDebugInfo('TOTP clock synchronization completed', {
-        ...diagnostic,
-        success: true,
-        storedOffsetSeconds: getOtpClockOffsetSeconds(),
-      }).catch(() => {});
-    }
-    return { success: true, offset, syncedAt: responseReceivedAt };
-  } catch (error) {
-    if(typeof appendDebugInfo === 'function'){
-      await appendDebugInfo('TOTP clock synchronization failed', {
+  const sources = [
+    { name:'Google', url:'https://www.google.com/generate_204' },
+    { name:'Cloudflare', url:'https://cp.cloudflare.com/' },
+  ];
+  const failures = [];
+  for(const source of sources){
+    const controller = new AbortController();
+    const requestStartedAt = Date.now();
+    const timeout = setTimeout(() => controller.abort(), 5000);
+    try {
+      const response = await fetch(source.url, {
+        method: 'HEAD',
+        cache: 'no-store',
+        credentials: 'omit',
+        redirect: 'follow',
+        signal: controller.signal,
+      });
+      const responseReceivedAt = Date.now();
+      const dateHeader = response.headers.get('date');
+      if(!response.ok) throw new Error(source.name + ' returned HTTP ' + response.status);
+      if(!dateHeader) throw new Error(source.name + ' response did not include a Date header.');
+      const serverTime = Date.parse(dateHeader);
+      if(!Number.isFinite(serverTime)) throw new Error(source.name + ' returned an invalid Date header.');
+      const roundTripMs = Math.max(0, responseReceivedAt - requestStartedAt);
+      const clientMidpoint = requestStartedAt + roundTripMs / 2;
+      const offset = Math.round((serverTime - clientMidpoint) / 1000);
+      const diagnostic = {
+        source: source.name,
+        dateHeader,
+        serverTimeIso: new Date(serverTime).toISOString(),
         requestStartedAt,
         requestStartedAtIso: new Date(requestStartedAt).toISOString(),
-        responseReceivedAt: Date.now(),
-        error: error && error.message ? error.message : String(error),
-        usingStoredOffsetSeconds: getOtpClockOffsetSeconds(),
-      }).catch(() => {});
+        responseReceivedAt,
+        responseReceivedAtIso: new Date(responseReceivedAt).toISOString(),
+        roundTripMs,
+        clientMidpointIso: new Date(clientMidpoint).toISOString(),
+        offsetSeconds: offset,
+      };
+      if(Math.abs(offset) > 300){
+        failures.push({ source:source.name, reason:'clock_too_far_off', offsetSeconds:offset });
+        if(typeof appendDebugInfo === 'function'){
+          await appendDebugInfo('TOTP clock synchronization source rejected', {
+            ...diagnostic,
+            reason:'clock_too_far_off',
+            storedOffsetSeconds:getOtpClockOffsetSeconds(),
+          }).catch(() => {});
+        }
+        continue;
+      }
+      otpClockOffsetSeconds = offset;
+      await browser.storage.local.set({
+        [OTP_CLOCK_OFFSET_KEY]: offset,
+        otpClockLastSyncedAt: responseReceivedAt,
+      });
+      otpClockLastSyncedAt = responseReceivedAt;
+      if(typeof appendDebugInfo === 'function'){
+        await appendDebugInfo('TOTP clock synchronization completed', {
+          ...diagnostic,
+          success:true,
+          storedOffsetSeconds:getOtpClockOffsetSeconds(),
+          previousSourceFailures:failures,
+        }).catch(() => {});
+      }
+      return { success:true, offset, syncedAt:responseReceivedAt, source:source.name };
+    } catch(error){
+      const detail = {
+        source:source.name,
+        error:error && error.message ? error.message : String(error),
+        reason:controller.signal.aborted ? 'timeout' : 'network_error',
+        usingStoredOffsetSeconds:getOtpClockOffsetSeconds(),
+      };
+      failures.push(detail);
+      if(typeof appendDebugInfo === 'function'){
+        await appendDebugInfo('TOTP clock synchronization source failed', {
+          requestStartedAt,
+          requestStartedAtIso:new Date(requestStartedAt).toISOString(),
+          responseReceivedAt:Date.now(),
+          ...detail,
+        }).catch(() => {});
+      }
+    } finally {
+      clearTimeout(timeout);
     }
-    throw error;
-  } finally {
-    clearTimeout(timeout);
   }
+  if(typeof appendDebugInfo === 'function'){
+    await appendDebugInfo('TOTP clock synchronization failed', {
+      reason:'all_sources_failed',
+      failures,
+      usingStoredOffsetSeconds:getOtpClockOffsetSeconds(),
+    }).catch(() => {});
+  }
+  return { success:false, reason:'all_sources_failed', failures };
 }
 
 async function initializeOtpClockSync(){
