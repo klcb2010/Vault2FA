@@ -1226,6 +1226,15 @@ async function parseImportData(raw){
 }
 
 async function saveAccounts(options = {}){
+  if(accounts.length === 0){
+    await debugInfo('Popup attempted empty account save', {
+      allowEmpty: options.allowEmpty === true,
+      callStack: String(new Error('empty account save callsite').stack || '').split('\\n').slice(0, 8).join('\\n'),
+      popupReadyState: document.readyState,
+      visibleAccountCount: visibleAccounts.length,
+      vaultLocked: isVaultLocked(),
+    });
+  }
   const resp = await sendMessage({
     action:'saveAccounts',
     accounts,
