@@ -4,7 +4,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 # Keep the canonical UTC-based TOTP clock implementation in mod/ so upstream
-# syncs cannot restore the previous competing clock implementations.
+# syncs cannot restore competing legacy clock code or duplicate alarm schedules.
 clock_sync_mod = ROOT / "mod" / "clock-sync.js"
 if not clock_sync_mod.is_file():
     raise SystemExit("[mod] missing canonical clock implementation: mod/clock-sync.js")
