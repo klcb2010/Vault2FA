@@ -1421,7 +1421,10 @@ function updateClockSyncStatus(){
     offset === null ? t('clockSyncSystemTime') : tFmt('clockSyncOffset', { offset }),
     tFmt('clockSyncLastAttempt', { time: lastSyncAt ? fmtTs(lastSyncAt) : t('clockSyncNever') }),
     tFmt('clockSyncLastResult', { result }),
-  ].join('\n');
+    (lastSyncResult === 'success' && Number.isFinite(offsetMs))
+      ? ''
+      : '⚠ 时间未校准：验证码可能无效（系统时钟偏差或时间源不可达）',
+  ].filter(Boolean).join('\n');
   byId('clockSyncClear').disabled = clockSyncBusy || offset === null;
 }
 
@@ -1829,20 +1832,19 @@ byId('settingsMenu').addEventListener('click', e => {
   const entry = e.target.closest('[data-settings-section]');
   if(entry) showSettingsSection(entry.dataset.settingsSection);
 });
+// vault2fa-mod: clock host permission is re-requested on demand
 async function requestClockSyncHostPermissions(sources){
   const origins = [...new Set(sources.map(source => ({
     google: 'https://www.google.com/*',
     cloudflare: 'https://cp.cloudflare.com/*',
   })[source]).filter(Boolean))];
   if(!origins.length) return true;
-  // Call request before any await so Firefox sees the active form-submit gesture.
-  showClockSyncError('clockSyncPermissionRequired');
-  const accepted = await browser.permissions.request({ origins });
-  if(!accepted){
-    showClockSyncError('clockSyncPermissionDenied');
-    return false;
-  }
-  return browser.permissions.contains({ origins });
+  let accepted = false;
+  try { accepted = await browser.permissions.request({ origins }); } catch(_) { accepted = false; }
+  if(accepted) return true;
+  const granted = await browser.permissions.contains({ origins });
+  if(!granted) showClockSyncError('clockSyncPermissionDenied');
+  return granted;
 }
 
 byId('clockSyncForm').addEventListener('submit', async e => {
@@ -2138,7 +2140,7 @@ byId('list').addEventListener('click', async e => {
     if(actionBtn.dataset.a === 'del'){
       if(!window.confirm(t('deleteConfirm'))) return;
       accounts.splice(index, 1);
-      await persistAndRender();
+      await persistAndRender({ allowEmpty: accounts.length === 0 });
     }
     if(actionBtn.dataset.a === 'next'){
       accounts[index].counter = (accounts[index].counter || 0) + 1;
@@ -2627,8 +2629,25 @@ try {
   console.error('Initial popup render failed', err);
 }
 
-boot().catch(err => {
+const popupBootStartedAt = performance.now();
+debugInfo('Popup script initialized', {
+  readyState: document.readyState,
+  hasRuntime: !!(browser && browser.runtime),
+}).catch(() => {});
+boot().then(() => {
+  debugInfo('Popup boot completed', {
+    elapsedMs: Math.round(performance.now() - popupBootStartedAt),
+    accountCount: accounts.length,
+    visibleAccountCount: visibleAccounts.length,
+    vaultLocked: isVaultLocked(),
+  }).catch(() => {});
+}).catch(err => {
   console.error(err);
+  debugInfo('Popup boot failed', {
+    elapsedMs: Math.round(performance.now() - popupBootStartedAt),
+    error: err && err.message ? err.message : String(err),
+    stack: String(err && err.stack || '').split('\n').slice(0, 8).join('\n'),
+  }).catch(() => {});
   toast(t('popupLoadFailed') + ': ' + (err && err.message ? err.message : String(err)));
 });
 

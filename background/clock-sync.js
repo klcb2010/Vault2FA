@@ -138,7 +138,7 @@ async function sampleClockSyncSource(source, maxOffsetMs){
       method: 'HEAD',
       credentials: 'omit',
       cache: 'no-store',
-      redirect: 'error',
+      redirect: 'follow',
       signal: controller.signal,
     });
     const rttMs = performance.now() - startMonotonicMs;

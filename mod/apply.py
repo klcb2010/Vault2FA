@@ -10,7 +10,8 @@ def patch(relative, old, new):
         return
     count = source.count(old)
     if count != 1:
-        raise SystemExit(f"[mod] anchor mismatch in {relative}: {count}")
+        preview = " ".join(old.strip().splitlines()[:2])[:120]
+        raise SystemExit(f"[mod] anchor mismatch in {relative}: {count} :: {preview}")
     path.write_text(source.replace(old, new, 1), encoding="utf-8")
 
 # Footer sync badge, extension version link, and locked-pill placement.
@@ -446,34 +447,41 @@ manifest_data["host_permissions"] = list(dict.fromkeys(
 manifest_data.pop("optional_host_permissions", None)
 manifest_path.write_text(json.dumps(manifest_data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
-# Host permissions are requested by Firefox at install/update time. Keep the
-# settings action simple and report a missing grant explicitly.
-patch("popup/popup.js",
-    """async function requestClockSyncHostPermissions(sources){
+# Clock host permissions must be re-requested on demand. A host permission
+# declared in manifest.json is granted automatically only on a fresh install;
+# after an in-place update (or a refreshed sideloaded XPI) Firefox keeps it
+# ungranted, which is exactly the hostPermissionGranted:false / network_error
+# seen in the diagnostic logs. request() must be the first await so the click
+# gesture from the "Sync now" submit button is still valid.
+CLOCK_PERM_MARK = "// vault2fa-mod: clock host permission is re-requested on demand"
+clock_perm_new = """// vault2fa-mod: clock host permission is re-requested on demand
+async function requestClockSyncHostPermissions(sources){
   const origins = [...new Set(sources.map(source => ({
     google: 'https://www.google.com/*',
     cloudflare: 'https://cp.cloudflare.com/*',
   })[source]).filter(Boolean))];
   if(!origins.length) return true;
-  // Call request before any await so Firefox sees the active form-submit gesture.
-  showClockSyncError('clockSyncPermissionRequired');
-  const accepted = await browser.permissions.request({ origins });
-  if(!accepted){
-    showClockSyncError('clockSyncPermissionDenied');
-    return false;
-  }
-  return browser.permissions.contains({ origins });
-}""",
-    """async function requestClockSyncHostPermissions(sources){
-  const origins = [...new Set(sources.map(source => ({
-    google: 'https://www.google.com/*',
-    cloudflare: 'https://cp.cloudflare.com/*',
-  })[source]).filter(Boolean))];
-  if(!origins.length) return true;
+  let accepted = false;
+  try { accepted = await browser.permissions.request({ origins }); } catch(_) { accepted = false; }
+  if(accepted) return true;
   const granted = await browser.permissions.contains({ origins });
   if(!granted) showClockSyncError('clockSyncPermissionDenied');
   return granted;
-}""")
+}"""
+clock_perm_path = ROOT / "popup/popup.js"
+clock_perm_source = clock_perm_path.read_text(encoding="utf-8")
+if CLOCK_PERM_MARK not in clock_perm_source:
+    import re
+    clock_perm_pattern = re.compile(r"async function requestClockSyncHostPermissions\(sources\)\{.*?\n\}", re.S)
+    clock_perm_match = clock_perm_pattern.search(clock_perm_source)
+    if not clock_perm_match:
+        raise SystemExit("[mod] requestClockSyncHostPermissions not found")
+    clock_perm_source = (
+        clock_perm_source[:clock_perm_match.start()]
+        + clock_perm_new
+        + clock_perm_source[clock_perm_match.end():]
+    )
+    clock_perm_path.write_text(clock_perm_source, encoding="utf-8")
 
 # Retry failed time sync every minute instead of waiting the full configured interval.
 clock_retry_path = ROOT / "background" / "clock-sync.js"
@@ -675,4 +683,152 @@ set_lang_entries("locales/en-US.lang", {
     "noActiveTab": "Unable to access the current tab",
 })
 
-print("[mod] Firefox ID, Chinese default, current-site OTP filter and click-to-fill installed; upstream clock sync and native popup preserved")
+# ---------------------------------------------------------------------------
+# Popup first-click diagnostics and first-paint optimization.
+#
+# Firefox only reveals a browser-action popup after the popup document fires
+# `load` (ExtensionPopups.ViewPopup.attach awaits browserLoaded, with a 200ms
+# grace period). A ~100KB synchronous popup.js delays that load event, and the
+# load wait is the only part of the first toolbar click the extension controls.
+# Deferring the heavy scripts behind `load` lets the panel appear with the
+# already-static skeleton immediately and shortens the window in which the very
+# first click can be swallowed. The lifecycle probe records whether the panel
+# document was created and whether it ever became visible, so a first click that
+# did nothing can be attributed to Firefox or to the popup page.
+# ---------------------------------------------------------------------------
+POPUP_PROBE_MARK = "<!-- vault2fa-popup-lifecycle-probe -->"
+popup_html_file = ROOT / "popup/popup.html"
+popup_html_source = popup_html_file.read_text(encoding="utf-8")
+
+if POPUP_PROBE_MARK not in popup_html_source:
+    popup_probe_js = """(function(){
+  var startedAt = Date.now();
+  var buffered = [];
+  var shown = document.visibilityState === 'visible';
+  function record(stage, extra){
+    var entry = Object.assign({
+      stage: stage,
+      atMs: Math.round(performance.now()),
+      nowMs: Date.now(),
+      readyState: document.readyState,
+      visibility: document.visibilityState,
+      width: window.innerWidth,
+      height: window.innerHeight,
+      href: location.href,
+      timeOrigin: Math.round(performance.timeOrigin || 0),
+    }, extra || {});
+    buffered.push(entry);
+    try { console.info('[POPUP-LIFECYCLE]', stage, entry); } catch(_) {}
+  }
+  function flush(){
+    if(!buffered.length) return;
+    var payload = { entries: buffered, startedAt: startedAt };
+    buffered = [];
+    try {
+      if(window.browser && browser.runtime && browser.runtime.sendMessage){
+        browser.runtime.sendMessage({ action: 'logPopupLifecycle', payload: payload }).catch(function(){});
+      }
+    } catch(_) {}
+  }
+  record('document-start', {});
+  window.addEventListener('pageshow', function(e){ record('pageshow', { persisted: !!e.persisted }); flush(); });
+  window.addEventListener('pagehide', function(e){ record('pagehide', { persisted: !!e.persisted }); flush(); });
+  document.addEventListener('visibilitychange', function(){
+    if(document.visibilityState === 'visible') shown = true;
+    record('visibilitychange', {});
+    if(document.visibilityState !== 'visible') flush();
+  });
+  window.addEventListener('error', function(e){
+    record('error', { message: String(e.message || ''), filename: String(e.filename || ''), lineno: e.lineno || 0 });
+    flush();
+  });
+  window.addEventListener('unhandledrejection', function(e){
+    record('unhandledrejection', { reason: String(e.reason) });
+    flush();
+  });
+  window.setTimeout(function(){
+    if(shown){
+      record('panel-visible', { firstPaintMs: Math.round(performance.now()) });
+    } else {
+      // The popup document exists but the Firefox panel never became visible.
+      record('panel-never-shown', { firstPaintMs: Math.round(performance.now()) });
+    }
+    flush();
+  }, 700);
+})();
+"""
+    (ROOT / "popup/lifecycle-probe.js").write_text(popup_probe_js, encoding="utf-8")
+    patch("popup/popup.html", "<title>Vault 2FA</title>",
+        '<title>Vault 2FA</title>\n' + POPUP_PROBE_MARK + '\n<script src="lifecycle-probe.js"></script>')
+
+POPUP_DEFER_MARK = "<!-- vault2fa-deferred-scripts -->"
+popup_html_source = popup_html_file.read_text(encoding="utf-8")
+popup_blocking_scripts = """<script src="../third-party/polyfill.min.js"></script>
+<script src="../locales/i18n.js"></script>
+<script src="popup.js"></script>"""
+if POPUP_DEFER_MARK not in popup_html_source:
+    if popup_blocking_scripts not in popup_html_source:
+        raise SystemExit("[mod] popup script block not found; deferred loader not installed")
+    popup_bootstrap_js = """(function(){
+  // Load the heavy popup scripts only after the document fired `load`.
+  // Firefox shows the browser-action panel after `load` (or a 200ms grace
+  // period), so a cheap initial load makes the first toolbar click reveal the
+  // panel immediately instead of finishing only on a second click.
+  var files = ['../third-party/polyfill.min.js', '../locales/i18n.js', 'popup.js'];
+  function loadNext(index){
+    if(index >= files.length) return;
+    var script = document.createElement('script');
+    script.src = files[index];
+    script.onload = function(){ loadNext(index + 1); };
+    script.onerror = function(){ loadNext(index + 1); };
+    document.body.appendChild(script);
+  }
+  function start(){ loadNext(0); }
+  if(document.readyState === 'complete') start();
+  else window.addEventListener('load', start, { once: true });
+})();
+"""
+    (ROOT / "popup/popup-bootstrap.js").write_text(popup_bootstrap_js, encoding="utf-8")
+    patch("popup/popup.html", popup_blocking_scripts,
+        POPUP_DEFER_MARK + '\n<script src="popup-bootstrap.js"></script>')
+
+# Persist popup lifecycle events into the background debug log so a popup that
+# closes within milliseconds still leaves a trace.
+background_file = ROOT / "background/background.js"
+background_source = background_file.read_text(encoding="utf-8")
+if "logPopupLifecycle" not in background_source:
+    patch("background/background.js",
+        """    switch(message.action){
+      case 'getAccounts': {""",
+        """    switch(message.action){
+      case 'logPopupLifecycle': {
+        try {
+          await appendDebugInfo('Popup lifecycle', (message && message.payload) || {});
+        } catch (_) {}
+        sendResponse({ success: true });
+        return;
+      }
+      case 'getAccounts': {""")
+
+# HTTP time sources answer with 204 directly, but a redirect must not abort the
+# sample: follow it instead of failing the request.
+patch("background/clock-sync.js", "      redirect: 'error',", "      redirect: 'follow',")
+
+# Never imply that an uncalibrated clock still yields valid codes.
+patch("popup/popup.js",
+    """  byId('clockSyncMeta').textContent = [
+    offset === null ? t('clockSyncSystemTime') : tFmt('clockSyncOffset', { offset }),
+    tFmt('clockSyncLastAttempt', { time: lastSyncAt ? fmtTs(lastSyncAt) : t('clockSyncNever') }),
+    tFmt('clockSyncLastResult', { result }),
+  ].join('\\n');""",
+    """  byId('clockSyncMeta').textContent = [
+    offset === null ? t('clockSyncSystemTime') : tFmt('clockSyncOffset', { offset }),
+    tFmt('clockSyncLastAttempt', { time: lastSyncAt ? fmtTs(lastSyncAt) : t('clockSyncNever') }),
+    tFmt('clockSyncLastResult', { result }),
+    (lastSyncResult === 'success' && Number.isFinite(offsetMs))
+      ? ''
+      : '⚠ 时间未校准：验证码可能无效（系统时钟偏差或时间源不可达）',
+  ].filter(Boolean).join('\\n');""")
+
+print("[mod] Firefox ID, Chinese default, current-site OTP filter and click-to-fill installed; upstream clock sync preserved")
+print("[mod] popup lifecycle probe + deferred popup scripts installed; clock host permission re-request and uncalibrated warning installed")

@@ -17,6 +17,13 @@ browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
     }
 
     switch(message.action){
+      case 'logPopupLifecycle': {
+        try {
+          await appendDebugInfo('Popup lifecycle', (message && message.payload) || {});
+        } catch (_) {}
+        sendResponse({ success: true });
+        return;
+      }
       case 'getAccounts': {
         const accounts = await getLocalAccounts();
         await touchVaultActivity();

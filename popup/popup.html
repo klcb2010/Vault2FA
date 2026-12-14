@@ -5,6 +5,8 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <title>Vault 2FA</title>
+<!-- vault2fa-popup-lifecycle-probe -->
+<script src="lifecycle-probe.js"></script>
 <link rel="stylesheet" href="popup.css" />
 <style>
   @media (hover: none) and (pointer: coarse) and (max-width: 480px) {
@@ -274,6 +276,10 @@
         <span class="settings-menu-label" id="clockSyncTitle">时钟同步</span>
         <img class="settings-menu-chevron" src="../icons/enter.svg" alt="" aria-hidden="true" />
       </button>
+      <label class="settings-menu-item site-filter-menu-item">
+        <span class="settings-menu-label" id="settingSiteFilterTitle">仅显示当前网站验证码</span>
+        <input type="checkbox" id="siteFilterEnabled" class="site-filter-menu-toggle" aria-label="仅显示当前网站验证码" />
+      </label>
       <button class="settings-menu-item" type="button" data-settings-section="permission">
         <img class="settings-menu-logo" src="../icons/permission.svg" alt="" aria-hidden="true" />
         <span class="settings-menu-label" id="settingPermissionTitle">Permissions</span>
@@ -437,8 +443,7 @@
   </div>
 </div>
 
-<script src="../third-party/polyfill.min.js"></script>
-<script src="../locales/i18n.js"></script>
-<script src="popup.js"></script>
+<!-- vault2fa-deferred-scripts -->
+<script src="popup-bootstrap.js"></script>
 </body>
 </html>
