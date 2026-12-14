@@ -538,9 +538,14 @@ patch("manifest.json",
 popup_source = ROOT / "popup" / "popup.html"
 popup_alias = ROOT / "popup" / "vault2fa-popup.html"
 popup_alias.write_text(popup_source.read_text(encoding="utf-8"), encoding="utf-8")
-patch("manifest.json",
-    '    "default_title": "Vault2FA",\n    "default_popup": "popup/vault2fa-popup.html"',
-    '    "default_title": "Vault2FA"')
+manifest_path = ROOT / "manifest.json"
+manifest_text = manifest_path.read_text(encoding="utf-8")
+popup_manifest_line = '    "default_popup": "popup/vault2fa-popup.html",\\n'
+if popup_manifest_line in manifest_text:
+    manifest_text = manifest_text.replace(popup_manifest_line, "", 1)
+elif '"default_popup"' in manifest_text:
+    raise SystemExit("[mod] unexpected action default_popup value; refusing unsafe manifest rewrite")
+manifest_path.write_text(manifest_text, encoding="utf-8")
 
 patch("background/background.js",
     "browser.runtime.onMessage.addListener((message, sender, sendResponse) => {",
