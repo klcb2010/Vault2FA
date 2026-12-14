@@ -18,6 +18,10 @@ let vaultStatus = { encryptionEnabled:false, unlocked:true, lastUnlockedAt:null 
 let vaultTimerSettings = { autoLockEnabled:false, autoLockMinutes:15 };
 let debugState = { enabled:false };
 let featureSettings = { autofillEnabled:true, rightclickEnabled:true, rightclickAutofillEnabled:true };
+// Popup state for the optional clock-sync settings panel.
+let clockSyncSettings = { enabled:false, sources:['google'], maxOffsetSeconds:300, intervalMinutes:1440 };
+let clockSyncState = { offsetMs:null, lastSyncAt:null, lastSyncResult:null };
+let clockSyncBusy = false;
 let siteFilterEnabled = true;
 let currentSiteHostname = '';
 let currentSiteTabId = null;
