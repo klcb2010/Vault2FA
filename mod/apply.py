@@ -431,6 +431,42 @@ patch("popup/popup.html",
       </label>
       <button class="settings-menu-item" type="button" data-settings-section="permission">''')
 
+# Preserve detailed diagnostics for Firefox host-permission and transport failures.
+clock_diag_path = ROOT / "background" / "clock-sync.js"
+clock_diag_source = clock_diag_path.read_text(encoding="utf-8")
+clock_old_catch = """  } catch (_) {
+    return {
+      source,
+      rttMs: Math.round(performance.now() - startMonotonicMs),
+      reason: controller.signal.aborted ? 'timeout' : 'network_error',
+    };
+  } finally {"""
+clock_new_catch = """  } catch (error) {
+    let permission = null;
+    let grantedOrigins = [];
+    try {
+      const originPattern = new URL(CLOCK_SYNC_SOURCES[source]).origin + '/*';
+      permission = await browser.permissions.contains({ origins: [originPattern] });
+      const all = await browser.permissions.getAll();
+      grantedOrigins = Array.isArray(all.origins) ? all.origins : [];
+    } catch (_) {}
+    const details = {
+      source,
+      originPattern: new URL(CLOCK_SYNC_SOURCES[source]).origin + '/*',
+      hostPermissionGranted: permission,
+      grantedOrigins,
+      rttMs: Math.round(performance.now() - startMonotonicMs),
+      reason: controller.signal.aborted ? 'timeout' : 'network_error',
+      errorName: error && error.name ? error.name : null,
+      errorMessage: error && error.message ? error.message : String(error),
+    };
+    await appendDebugInfoSafely('Clock sync transport diagnostic', details);
+    return details;
+  } finally {"""
+if clock_old_catch in clock_diag_source:
+    clock_diag_source = clock_diag_source.replace(clock_old_catch, clock_new_catch, 1)
+clock_diag_path.write_text(clock_diag_source, encoding="utf-8")
+
 # Keep OTP generation independent from stale readiness variables left by older clock mods.
 background_path = ROOT / "background" / "background.js"
 background_source = background_path.read_text(encoding="utf-8")
