@@ -316,8 +316,53 @@ async function fillAccountInActiveTab(account){
 # The current upstream already contains the site-filter implementation.
 # Only inject it when syncing from an older upstream revision without these helpers.
 popup_js = (ROOT / "popup/popup.js").read_text(encoding="utf-8")
-if "function siteFilterPatternMatches(" not in popup_js:
+site_filter_markers = (
+    "function siteFilterPatternMatches(",
+    "const SERVICE_HOST_ALIASES = {",
+    "function accountMatchesCurrentSite(",
+    "async function initSiteFilter(",
+)
+site_filter_present = [marker in popup_js for marker in site_filter_markers]
+if not any(site_filter_present):
     patch("popup/popup.js", "function render(){\n", site_filter + "function render(){\n")
+elif not all(site_filter_present):
+    missing = [marker for marker, present in zip(site_filter_markers, site_filter_present) if not present]
+    raise SystemExit("[mod] incomplete current-site popup implementation; refusing unsafe reinjection: " + ", ".join(missing))
+
+popup_js = (ROOT / "popup/popup.js").read_text(encoding="utf-8")
+for marker in site_filter_markers:
+    count = popup_js.count(marker)
+    if count != 1:
+        raise SystemExit(f"[mod] expected exactly one popup helper {marker!r}, found {count}")
+
+# Record popup startup failures and completion so a toolbar click can be
+# distinguished from a popup page that opened but failed during initialization.
+patch("popup/popup.js",
+    """boot().catch(err => {
+  console.error(err);
+  toast(t('popupLoadFailed') + ': ' + (err && err.message ? err.message : String(err)));
+});""",
+    """const popupBootStartedAt = performance.now();
+debugInfo('Popup script initialized', {
+  readyState: document.readyState,
+  hasRuntime: !!(browser && browser.runtime),
+}).catch(() => {});
+boot().then(() => {
+  debugInfo('Popup boot completed', {
+    elapsedMs: Math.round(performance.now() - popupBootStartedAt),
+    accountCount: accounts.length,
+    visibleAccountCount: visibleAccounts.length,
+    vaultLocked: isVaultLocked(),
+  }).catch(() => {});
+}).catch(err => {
+  console.error(err);
+  debugInfo('Popup boot failed', {
+    elapsedMs: Math.round(performance.now() - popupBootStartedAt),
+    error: err && err.message ? err.message : String(err),
+    stack: String(err && err.stack || '').split('\\n').slice(0, 8).join('\\n'),
+  }).catch(() => {});
+  toast(t('popupLoadFailed') + ': ' + (err && err.message ? err.message : String(err)));
+});""")
 patch("popup/popup.js",
     "  empty.style.display = visibleAccounts.length ? 'none' : 'flex';\n  const frag = document.createDocumentFragment();",
     """  empty.style.display = visibleAccounts.length ? 'none' : 'flex';
