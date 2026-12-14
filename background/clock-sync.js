@@ -73,8 +73,10 @@ async function getClockSyncTimestampInfo(){
     timestamp: Date.now() + offsetMs,
     offsetMs,
     offsetSource: stateIsFresh ? 'clockSyncState' : 'otpClockOffsetSeconds',
-    lastSyncAt: Number.isFinite(state.lastSyncAt) ? state.lastSyncAt : null,
-    lastSyncResult: state.lastSyncResult || null,
+    lastSyncAt: stateIsFresh
+      ? state.lastSyncAt
+      : (otpClockLastSyncedAt || null),
+    lastSyncResult: stateIsFresh ? state.lastSyncResult : otpClockLastSyncResult,
   };
 }
 
@@ -241,10 +243,12 @@ async function loadStoredOtpClockOffset(){
     const stored = await browser.storage.local.get([
       OTP_CLOCK_OFFSET_KEY,
       'otpClockLastSyncedAt',
+      'otpClockLastSyncResult',
     ]);
     const rawOffset = stored && stored[OTP_CLOCK_OFFSET_KEY];
     const rawLastSyncedAt = stored && stored.otpClockLastSyncedAt;
     otpClockLastSyncedAt = Number.isFinite(Number(rawLastSyncedAt)) ? Number(rawLastSyncedAt) : 0;
+    otpClockLastSyncResult = stored && stored.otpClockLastSyncResult || null;
     const savedOffset = rawOffset == null || rawOffset === '' ? 0 : Number(rawOffset);
     otpClockOffsetSeconds = Number.isFinite(savedOffset) ? savedOffset : 0;
   } catch (error) {
@@ -267,7 +271,7 @@ async function loadStoredOtpClockOffset(){
 // Code generation waits for this promise, but does not wait for network sync.
 const otpClockOffsetReady = loadStoredOtpClockOffset();
 
-async function syncOtpClockWithGoogle(){
+async function performOtpClockSync(){
   const sources = [
     { name:'Google', url:'https://www.google.com/generate_204' },
     { name:'Cloudflare', url:'https://cp.cloudflare.com/' },
@@ -321,8 +325,10 @@ async function syncOtpClockWithGoogle(){
       await browser.storage.local.set({
         [OTP_CLOCK_OFFSET_KEY]: offset,
         otpClockLastSyncedAt: responseReceivedAt,
+        otpClockLastSyncResult: 'success',
       });
       otpClockLastSyncedAt = responseReceivedAt;
+      otpClockLastSyncResult = 'success';
       if(typeof appendDebugInfo === 'function'){
         await appendDebugInfo('TOTP clock synchronization completed', {
           ...diagnostic,
@@ -352,6 +358,8 @@ async function syncOtpClockWithGoogle(){
       clearTimeout(timeout);
     }
   }
+  otpClockLastSyncResult = 'failed';
+  await browser.storage.local.set({ otpClockLastSyncResult:'failed' }).catch(() => {});
   if(typeof appendDebugInfo === 'function'){
     await appendDebugInfo('TOTP clock synchronization failed', {
       reason:'all_sources_failed',
@@ -360,6 +368,39 @@ async function syncOtpClockWithGoogle(){
     }).catch(() => {});
   }
   return { success:false, reason:'all_sources_failed', failures };
+}
+
+
+let otpClockSyncPromise = null;
+let otpClockLastAttemptAt = 0;
+let otpClockLastSyncResult = null;
+const OTP_CLOCK_SYNC_RETRY_COOLDOWN_MS = 2 * 60 * 1000;
+
+function syncOtpClockWithGoogle(){
+  if(otpClockSyncPromise) return otpClockSyncPromise;
+  otpClockLastAttemptAt = Date.now();
+  otpClockSyncPromise = performOtpClockSync().then(result => {
+    otpClockLastSyncResult = result && result.success ? 'success' : 'failed';
+    return result;
+  }).catch(error => {
+    otpClockLastSyncResult = 'failed';
+    throw error;
+  }).finally(() => {
+    otpClockSyncPromise = null;
+  });
+  return otpClockSyncPromise;
+}
+
+async function ensureOtpClockSyncFresh(){
+  await otpClockOffsetReady;
+  const age = Date.now() - otpClockLastSyncedAt;
+  if(otpClockLastSyncedAt > 0 && age >= 0 && age < OTP_CLOCK_SYNC_INTERVAL_MS){
+    return { success:true, skipped:true, reason:'recently_synced' };
+  }
+  if(otpClockLastAttemptAt > 0 && Date.now() - otpClockLastAttemptAt < OTP_CLOCK_SYNC_RETRY_COOLDOWN_MS){
+    return { success:false, skipped:true, reason:'retry_cooldown' };
+  }
+  return syncOtpClockWithGoogle();
 }
 
 async function initializeOtpClockSync(){
