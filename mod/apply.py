@@ -367,7 +367,7 @@ boot().then(() => {
   debugInfo('Popup boot failed', {
     elapsedMs: Math.round(performance.now() - popupBootStartedAt),
     error: err && err.message ? err.message : String(err),
-    stack: String(err && err.stack || '').split('\n').slice(0, 8).join('\n'),
+    stack: String(err && err.stack || '').split('\\n').slice(0, 8).join('\\n'),
   }).catch(() => {});
   toast(t('popupLoadFailed') + ': ' + (err && err.message ? err.message : String(err)));
 });""")
