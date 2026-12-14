@@ -933,6 +933,70 @@ patch("autofill/autofill-content.js",
     pendingOtp: null,
   };""")
 
+# Autofill needs the host permission to inject the content script. Firefox does
+# not grant host permissions added by an extension update, so request it from
+# the card click (user gesture) before scripting.executeScript, and log the
+# failing stage when an API call still rejects.
+OLD_FILL_ACCOUNT = """async function fillAccountInActiveTab(account){
+  if(!currentSiteTabId) throw new Error(t('noActiveTab'));
+  await browser.scripting.insertCSS({
+    target:{ tabId:currentSiteTabId, allFrames:false },
+    files:['autofill/autofill.css']
+  });
+  await browser.scripting.executeScript({
+    target:{ tabId:currentSiteTabId, allFrames:false },
+    files:['third-party/polyfill.min.js','locales/i18n.js','autofill/autofill-content.js']
+  });
+  const response = await browser.tabs.sendMessage(currentSiteTabId, {
+    action:'fillOtpFromPopup',
+    accountId:String(account.id || '')
+  });
+  if(!response || !response.success) throw new Error((response && response.error) || t('noOtpInput'));
+  return response;
+}"""
+
+NEW_FILL_ACCOUNT = """async function fillAccountInActiveTab(account){
+  if(!currentSiteTabId) throw new Error(t('noActiveTab'));
+  try {
+    if(browser.permissions && typeof browser.permissions.request === 'function'){
+      await browser.permissions.request({ origins: ['<all_urls>'] });
+    }
+  } catch(_) {}
+  if(browser.permissions && typeof browser.permissions.contains === 'function'){
+    const granted = await browser.permissions.contains({ origins: ['<all_urls>'] }).catch(() => true);
+    if(!granted) throw new Error(t('autofillPermissionRequired'));
+  }
+  let fillStage = 'insertCSS';
+  try {
+    await browser.scripting.insertCSS({
+      target:{ tabId:currentSiteTabId, allFrames:false },
+      files:['autofill/autofill.css']
+    });
+    fillStage = 'executeScript';
+    await browser.scripting.executeScript({
+      target:{ tabId:currentSiteTabId, allFrames:false },
+      files:['third-party/polyfill.min.js','locales/i18n.js','autofill/autofill-content.js']
+    });
+    fillStage = 'sendMessage';
+    const response = await browser.tabs.sendMessage(currentSiteTabId, {
+      action:'fillOtpFromPopup',
+      accountId:String(account.id || '')
+    });
+    if(!response || !response.success) throw new Error((response && response.error) || t('noOtpInput'));
+    return response;
+  } catch(err) {
+    const fillMessage = String(err && err.message || err || '');
+    debugInfo('Autofill popup fill failed', { stage: fillStage, error: fillMessage }).catch(() => {});
+    if(fillStage !== 'sendMessage' && /unexpected error|permission/i.test(fillMessage)){
+      const granted = await browser.permissions.contains({ origins: ['<all_urls>'] }).catch(() => false);
+      if(!granted) throw new Error(t('autofillPermissionRequired'));
+    }
+    throw new Error(fillStage + ': ' + fillMessage);
+  }
+}"""
+
+patch("popup/popup.js", OLD_FILL_ACCOUNT, NEW_FILL_ACCOUNT)
+
 # Keep local UI strings stable across clean upstream release syncs.
 def set_lang_entries(relative, entries):
     path = ROOT / relative
@@ -968,6 +1032,7 @@ set_lang_entries("locales/zh-CN.lang", {
     "noWebsiteMatchSub": "已录入验证码的站点：{sites}",
     "autofillSuccess": "已自动填入验证码",
     "autofillDeferred": "已复制验证码，点击网页输入框即可自动填入",
+    "autofillPermissionRequired": "需要允许扩展访问网站才能自动填充，请在弹窗中点击“允许”",
     "noOtpInput": "当前网页没有可填入的输入框",
     "noOtpInputCopied": "未找到输入框，验证码已复制",
     "noActiveTab": "无法获取当前网页",
@@ -982,6 +1047,7 @@ set_lang_entries("locales/en-US.lang", {
     "noWebsiteMatchSub": "Sites with saved codes: {sites}",
     "autofillSuccess": "Verification code filled automatically",
     "autofillDeferred": "Code copied; click the input field on the page to fill it automatically",
+    "autofillPermissionRequired": "Allow the extension to access websites to autofill; click Allow in the prompt",
     "noOtpInput": "No suitable input field found on the current page",
     "noOtpInputCopied": "No input field found; code copied instead",
     "noActiveTab": "Unable to access the current tab",

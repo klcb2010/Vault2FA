@@ -204,6 +204,7 @@ noOtpInputCopied=No input field found; code copied instead
 noActiveTab=Unable to access the current tab
 
 autofillDeferred=Code copied; click the input field on the page to fill it automatically
+autofillPermissionRequired=Allow the extension to access websites to autofill; click Allow in the prompt
 [qr-scanner]
 title=Vault <em>2FA</em> — QR Scanner
 dzTitle=Drop a QR image here

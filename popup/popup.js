@@ -1023,20 +1023,42 @@ async function initSiteFilter(){
 }
 async function fillAccountInActiveTab(account){
   if(!currentSiteTabId) throw new Error(t('noActiveTab'));
-  await browser.scripting.insertCSS({
-    target:{ tabId:currentSiteTabId, allFrames:false },
-    files:['autofill/autofill.css']
-  });
-  await browser.scripting.executeScript({
-    target:{ tabId:currentSiteTabId, allFrames:false },
-    files:['third-party/polyfill.min.js','locales/i18n.js','autofill/autofill-content.js']
-  });
-  const response = await browser.tabs.sendMessage(currentSiteTabId, {
-    action:'fillOtpFromPopup',
-    accountId:String(account.id || '')
-  });
-  if(!response || !response.success) throw new Error((response && response.error) || t('noOtpInput'));
-  return response;
+  try {
+    if(browser.permissions && typeof browser.permissions.request === 'function'){
+      await browser.permissions.request({ origins: ['<all_urls>'] });
+    }
+  } catch(_) {}
+  if(browser.permissions && typeof browser.permissions.contains === 'function'){
+    const granted = await browser.permissions.contains({ origins: ['<all_urls>'] }).catch(() => true);
+    if(!granted) throw new Error(t('autofillPermissionRequired'));
+  }
+  let fillStage = 'insertCSS';
+  try {
+    await browser.scripting.insertCSS({
+      target:{ tabId:currentSiteTabId, allFrames:false },
+      files:['autofill/autofill.css']
+    });
+    fillStage = 'executeScript';
+    await browser.scripting.executeScript({
+      target:{ tabId:currentSiteTabId, allFrames:false },
+      files:['third-party/polyfill.min.js','locales/i18n.js','autofill/autofill-content.js']
+    });
+    fillStage = 'sendMessage';
+    const response = await browser.tabs.sendMessage(currentSiteTabId, {
+      action:'fillOtpFromPopup',
+      accountId:String(account.id || '')
+    });
+    if(!response || !response.success) throw new Error((response && response.error) || t('noOtpInput'));
+    return response;
+  } catch(err) {
+    const fillMessage = String(err && err.message || err || '');
+    debugInfo('Autofill popup fill failed', { stage: fillStage, error: fillMessage }).catch(() => {});
+    if(fillStage !== 'sendMessage' && /unexpected error|permission/i.test(fillMessage)){
+      const granted = await browser.permissions.contains({ origins: ['<all_urls>'] }).catch(() => false);
+      if(!granted) throw new Error(t('autofillPermissionRequired'));
+    }
+    throw new Error(fillStage + ': ' + fillMessage);
+  }
 }
 function render(){
   const list = byId('list');
