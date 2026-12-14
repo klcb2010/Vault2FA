@@ -265,6 +265,7 @@ browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
           }
           throw err;
         }
+        await ensureOtpClockSyncFresh();
         const timestamp = await getClockSyncTimestamp();
         const matches = accounts
           .filter(account => getAccountPatterns(account).some(pattern => matchHostname(hostname, pattern)))
@@ -299,6 +300,7 @@ browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
         if(hostname && patterns.length && !patterns.some(pattern => matchHostname(hostname, pattern))){
           throw new Error('Account does not match this host.');
         }
+        await ensureOtpClockSyncFresh();
         const info = buildAutofillCodeInfo(account, await getClockSyncTimestamp());
         sendResponse({
           success: true,
@@ -320,6 +322,7 @@ browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
         const accounts = await getLocalAccounts();
         const byId = new Map(accounts.map(acc => [String(acc.id || ''), acc]));
         const items = [];
+        await ensureOtpClockSyncFresh();
         const clockInfo = await getClockSyncTimestampInfo();
         const timestamp = clockInfo.timestamp;
         for(const id of ids){
