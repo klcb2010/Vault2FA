@@ -102,6 +102,21 @@
     const labelText = labels.join(' ').toLowerCase();
     return OTP_HINTS.some(token => labelText.includes(token));
   }
+  // Find the page's OTP field when no focused/remembered input is usable.
+  function findFillableOtpInput(){
+    const candidates = [];
+    for(const el of document.querySelectorAll('input, textarea')){
+      if(!isSupportedTextInput(el) || !el.isConnected) continue;
+      if(el.getClientRects().length === 0) continue;
+      const style = window.getComputedStyle(el);
+      if(style && (style.display === 'none' || style.visibility === 'hidden')) continue;
+      candidates.push(el);
+    }
+    const labeled = candidates.find(el => isOtpInput(el));
+    if(labeled) return labeled;
+    if(candidates.length === 1) return candidates[0];
+    return null;
+  }
   function ensureDropdown(){
     if(state.dropdown) return state.dropdown;
     const root = document.createElement('div');
@@ -421,7 +436,9 @@
   async function onFocusIn(event){
     await preferencesReady.catch(() => {});
     const input = event.target;
-    if(isInsideDropdown(input) || !isOtpInput(input)) return;
+    if(isInsideDropdown(input)) return;
+    if(isSupportedTextInput(input)) state.lastContextInput = input;
+    if(!isOtpInput(input)) return;
     await showAutofillForInput(input);
   }
   function rememberContextInput(event){
@@ -452,9 +469,10 @@
       if(message && message.action === 'fillOtpFromPopup'){
         (async () => {
           const activeInput = document.activeElement;
-          const input = isSupportedTextInput(activeInput)
+          let input = isSupportedTextInput(activeInput)
             ? activeInput
             : (isSupportedTextInput(state.lastContextInput) && state.lastContextInput.isConnected ? state.lastContextInput : null);
+          if(!isSupportedTextInput(input)) input = findFillableOtpInput();
           if(!isSupportedTextInput(input)) throw new Error('NO_OTP_INPUT');
           const response = await browserApi.runtime.sendMessage({
             action:'generateCodeForAutofillById',

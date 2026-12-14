@@ -2179,7 +2179,11 @@ byId('list').addEventListener('click', async e => {
       const info = getDisplayCode(acc);
       const code = (info && info.code) || '';
       if(code) await navigator.clipboard.writeText(code);
-      toast(code ? t('noOtpInputCopied') : (err.message === 'NO_OTP_INPUT' ? t('noOtpInput') : (err.message || t('noOtpInput'))));
+      const fillError = String(err && err.message || '');
+      const fillToast = code
+        ? (fillError === 'NO_OTP_INPUT' ? t('noOtpInputCopied') : (fillError || t('noOtpInputCopied')))
+        : (fillError === 'NO_OTP_INPUT' ? t('noOtpInput') : (fillError || t('noOtpInput')));
+      toast(fillToast);
     }
   }
 });

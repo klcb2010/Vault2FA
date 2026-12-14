@@ -393,7 +393,58 @@ new_click = """  const codeEl = e.target.closest('.otp-code');
       toast(code ? t('noOtpInputCopied') : (err.message === 'NO_OTP_INPUT' ? t('noOtpInput') : (err.message || t('noOtpInput'))));
     }
   }"""
-patch("popup/popup.js", old_click, new_click)
+# v1 of the injected click handler is still present in older local builds.
+old_click_v1 = """  const codeEl = e.target.closest('.otp-code');
+  if(codeEl){
+    const card = codeEl.closest('.card');
+    const acc = accounts.find(a => String(a.id) === card.dataset.id);
+    if(!acc) return;
+    if(!guardVaultUnlocked()) return;
+    try {
+      await fillAccountInActiveTab(acc);
+      toast(t('autofillSuccess'));
+    } catch(err) {
+      if(acc.type === 'hotp') await refreshDisplayCodes();
+      const info = getDisplayCode(acc);
+      const code = (info && info.code) || '';
+      if(code) await navigator.clipboard.writeText(code);
+      toast(code ? t('noOtpInputCopied') : (err.message === 'NO_OTP_INPUT' ? t('noOtpInput') : (err.message || t('noOtpInput'))));
+    }
+  }"""
+
+# v2 reports the real fill error instead of always claiming "no input field".
+new_click = """  const codeEl = e.target.closest('.otp-code');
+  if(codeEl){
+    const card = codeEl.closest('.card');
+    const acc = accounts.find(a => String(a.id) === card.dataset.id);
+    if(!acc) return;
+    if(!guardVaultUnlocked()) return;
+    try {
+      await fillAccountInActiveTab(acc);
+      toast(t('autofillSuccess'));
+    } catch(err) {
+      if(acc.type === 'hotp') await refreshDisplayCodes();
+      const info = getDisplayCode(acc);
+      const code = (info && info.code) || '';
+      if(code) await navigator.clipboard.writeText(code);
+      const fillError = String(err && err.message || '');
+      const fillToast = code
+        ? (fillError === 'NO_OTP_INPUT' ? t('noOtpInputCopied') : (fillError || t('noOtpInputCopied')))
+        : (fillError === 'NO_OTP_INPUT' ? t('noOtpInput') : (fillError || t('noOtpInput')));
+      toast(fillToast);
+    }
+  }"""
+
+popup_click_path = ROOT / "popup/popup.js"
+popup_click_source = popup_click_path.read_text(encoding="utf-8")
+if new_click not in popup_click_source:
+    if old_click in popup_click_source:
+        popup_click_source = popup_click_source.replace(old_click, new_click, 1)
+    elif old_click_v1 in popup_click_source:
+        popup_click_source = popup_click_source.replace(old_click_v1, new_click, 1)
+    else:
+        raise SystemExit("[mod] click handler anchor not found")
+    popup_click_path.write_text(popup_click_source, encoding="utf-8")
 
 # Put the site filter in its own first-level settings page, next to Permissions.
 patch("popup/popup.html",
@@ -579,17 +630,24 @@ if 'data-settings-section="clockSync"' not in popup_html_current:
       </button>
       <button class="settings-menu-item" type="button" data-settings-section="permission">''')
 
-# Allow a click on an OTP card to fill the currently focused web input.
-patch("autofill/autofill-content.js",
-    """    browserApi.runtime.onMessage.addListener((message) => {
+# Allow a click on an OTP card to fill the page's OTP input.
+#
+# fillOtpFromPopup only looked at document.activeElement and the input
+# remembered by the right-click menu. Opening the action popup takes focus out
+# of the page, so the plain "toolbar icon -> tap a card" flow has neither and
+# always failed with NO_OTP_INPUT (the popup then showed "未找到输入框" because it
+# fell back to copying the code). Add a page-wide OTP input lookup as a last
+# resort and remember the last focused editable input.
+AUTOFILL_UPSTREAM_LISTENER = """    browserApi.runtime.onMessage.addListener((message) => {
       if(!message || message.action !== 'openAutofillPopupHere') return false;
       const input = isSupportedTextInput(state.lastContextInput) && state.lastContextInput.isConnected
         ? state.lastContextInput
         : document.activeElement;
       showAutofillForInput(input).catch(() => hideDropdown());
       return false;
-    });""",
-    """    browserApi.runtime.onMessage.addListener((message, sender, sendResponse) => {
+    });"""
+
+AUTOFILL_OLD_LISTENER = """    browserApi.runtime.onMessage.addListener((message, sender, sendResponse) => {
       if(message && message.action === 'fillOtpFromPopup'){
         (async () => {
           const activeInput = document.activeElement;
@@ -616,7 +674,89 @@ patch("autofill/autofill-content.js",
         : document.activeElement;
       showAutofillForInput(input).catch(() => hideDropdown());
       return false;
-    });""")
+    });"""
+
+AUTOFILL_NEW_LISTENER = """    browserApi.runtime.onMessage.addListener((message, sender, sendResponse) => {
+      if(message && message.action === 'fillOtpFromPopup'){
+        (async () => {
+          const activeInput = document.activeElement;
+          let input = isSupportedTextInput(activeInput)
+            ? activeInput
+            : (isSupportedTextInput(state.lastContextInput) && state.lastContextInput.isConnected ? state.lastContextInput : null);
+          if(!isSupportedTextInput(input)) input = findFillableOtpInput();
+          if(!isSupportedTextInput(input)) throw new Error('NO_OTP_INPUT');
+          const response = await browserApi.runtime.sendMessage({
+            action:'generateCodeForAutofillById',
+            id:String(message.accountId || ''),
+            hostname:window.location.hostname || ''
+          });
+          if(!response || response.success === false || !response.code) throw new Error((response && response.error) || 'CODE_GENERATION_FAILED');
+          input.focus();
+          setNativeInputValue(input, response.code);
+          fireInputEvents(input);
+          return { success:true };
+        })().then(sendResponse).catch(err => sendResponse({ success:false, error:err && err.message ? err.message : String(err) }));
+        return true;
+      }
+      if(!message || message.action !== 'openAutofillPopupHere') return false;
+      const input = isSupportedTextInput(state.lastContextInput) && state.lastContextInput.isConnected
+        ? state.lastContextInput
+        : document.activeElement;
+      showAutofillForInput(input).catch(() => hideDropdown());
+      return false;
+    });"""
+
+autofill_path = ROOT / "autofill/autofill-content.js"
+autofill_source = autofill_path.read_text(encoding="utf-8")
+
+if "function findFillableOtpInput()" not in autofill_source:
+    find_helper = """  // Find the page's OTP field when no focused/remembered input is usable.
+  function findFillableOtpInput(){
+    const candidates = [];
+    for(const el of document.querySelectorAll('input, textarea')){
+      if(!isSupportedTextInput(el) || !el.isConnected) continue;
+      if(el.getClientRects().length === 0) continue;
+      const style = window.getComputedStyle(el);
+      if(style && (style.display === 'none' || style.visibility === 'hidden')) continue;
+      candidates.push(el);
+    }
+    const labeled = candidates.find(el => isOtpInput(el));
+    if(labeled) return labeled;
+    if(candidates.length === 1) return candidates[0];
+    return null;
+  }
+"""
+    if "  function ensureDropdown(){" not in autofill_source:
+        raise SystemExit("[mod] autofill ensureDropdown anchor not found")
+    autofill_source = autofill_source.replace("  function ensureDropdown(){", find_helper + "  function ensureDropdown(){", 1)
+
+if AUTOFILL_UPSTREAM_LISTENER in autofill_source:
+    autofill_source = autofill_source.replace(AUTOFILL_UPSTREAM_LISTENER, AUTOFILL_NEW_LISTENER, 1)
+elif AUTOFILL_OLD_LISTENER in autofill_source:
+    autofill_source = autofill_source.replace(AUTOFILL_OLD_LISTENER, AUTOFILL_NEW_LISTENER, 1)
+elif AUTOFILL_NEW_LISTENER in autofill_source:
+    pass
+else:
+    raise SystemExit("[mod] autofill message listener anchor not found")
+
+autofill_path.write_text(autofill_source, encoding="utf-8")
+
+patch("autofill/autofill-content.js",
+    """  async function onFocusIn(event){
+    await preferencesReady.catch(() => {});
+    const input = event.target;
+    if(isInsideDropdown(input) || !isOtpInput(input)) return;
+    await showAutofillForInput(input);
+  }""",
+    """  async function onFocusIn(event){
+    await preferencesReady.catch(() => {});
+    const input = event.target;
+    if(isInsideDropdown(input)) return;
+    if(isSupportedTextInput(input)) state.lastContextInput = input;
+    if(!isOtpInput(input)) return;
+    await showAutofillForInput(input);
+  }""")
+
 
 # Keep local UI strings stable across clean upstream release syncs.
 def set_lang_entries(relative, entries):
