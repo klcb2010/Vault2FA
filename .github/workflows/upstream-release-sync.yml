@@ -129,10 +129,13 @@ jobs:
           node --check background/context-menu.js
           node --check autofill/autofill-content.js
 
-          # Query individual fields through gh's jq integration. The full release
-          # response can be truncated by the API/proxy and break local jq parsing.
-          upstream_latest="$(gh api repos/DrJason33564/Vault2FA/releases/latest --jq '.tag_name // empty')"
-          upstream_release_notes="$(gh api repos/DrJason33564/Vault2FA/releases/latest --jq '.body // empty')"
+          # Resolve the latest published release tag through GitHub's redirect.
+          # The releases/latest JSON endpoint is truncated in this runner environment.
+          latest_release_url="$(curl -fsSL -o /dev/null -w '%{url_effective}' https://github.com/DrJason33564/Vault2FA/releases/latest)"
+          upstream_latest="${latest_release_url##*/}"
+          upstream_release_notes="上游版本：${upstream_latest}
+
+          上游发布说明：https://github.com/DrJason33564/Vault2FA/releases/tag/${upstream_latest}"
           if [[ -z "$upstream_latest" ]]; then
             echo "Cannot determine upstream release tag."
             exit 1
