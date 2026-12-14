@@ -353,7 +353,10 @@ browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
             await appendDebugInfo('TOTP generation diagnostic', {
               accountId: item.id,
               timestamp: item.generatedAt,
+              timestampRoundedToSecond: Math.round(item.generatedAt / 1000) * 1000,
+              authenticatorCompatibleCounter: Math.floor(Math.round(item.generatedAt / 1000) / Math.max(1, Number(item.period || 30))),
               counter: item.counter,
+              counterMatchesAuthenticatorRounding: item.counter === Math.floor(Math.round(item.generatedAt / 1000) / Math.max(1, Number(item.period || 30))),
               algorithm: item.algorithm,
               digits: item.digits,
               period: item.period,
