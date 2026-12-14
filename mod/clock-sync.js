@@ -114,6 +114,8 @@ async function scheduleClockSyncAlarm(settings) {
   await browser.alarms.create(CLOCK_SYNC_ALARM, {
     periodInMinutes: settings.intervalMinutes || DEFAULT_CLOCK_SYNC_SETTINGS.intervalMinutes,
   });
+  // Retire the former independent alarm so only one scheduler remains active.
+  await browser.alarms.clear(OTP_CLOCK_SYNC_ALARM);
 }
 
 async function writeClockSyncSettings(input) {
@@ -155,6 +157,8 @@ async function sampleClockSyncSource(source, maxOffsetMs) {
     const receivedWallMs = Date.now();
     const rttMs = performance.now() - startedMonoMs;
     const dateHeader = response.headers.get('Date');
+    // We only need response headers; do not download a potentially large page.
+    if (response.body) await response.body.cancel().catch(() => {});
     const serverTimeMs = dateHeader ? Date.parse(dateHeader) : NaN;
     const details = {
       source, status: response.status, rttMs: Math.round(rttMs),
