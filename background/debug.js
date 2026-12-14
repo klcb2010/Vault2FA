@@ -99,6 +99,15 @@ async function setDebugEnabled(enabled){
   return next;
 }
 async function getDebugLogText(){
-  const result = await browser.storage.local.get(DEBUG_LOG_KEY);
-  return String(result[DEBUG_LOG_KEY] || '');
+  const result = await browser.storage.local.get([DEBUG_LOG_KEY, 'popupLifecycleLog']);
+  const text = String(result[DEBUG_LOG_KEY] || '');
+  const lifecycle = Array.isArray(result.popupLifecycleLog) ? result.popupLifecycleLog : [];
+  if(!lifecycle.length) return text;
+  const lines = lifecycle.map(entry => {
+    try { return '[popup-lifecycle] ' + JSON.stringify(entry); }
+    catch(_) { return '[popup-lifecycle] <unserializable>'; }
+  });
+  return text + (text ? '\n' : '')
+    + '--- popup lifecycle (recorded regardless of the debug switch) ---\n'
+    + lines.join('\n') + '\n';
 }

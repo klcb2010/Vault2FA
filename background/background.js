@@ -19,7 +19,17 @@ browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
     switch(message.action){
       case 'logPopupLifecycle': {
         try {
-          await appendDebugInfo('Popup lifecycle', (message && message.payload) || {});
+          const payload = (message && message.payload) || {};
+          const entries = Array.isArray(payload.entries)
+            ? payload.entries.filter(entry => entry && typeof entry === 'object')
+            : [];
+          if(entries.length){
+            const store = await browser.storage.local.get('popupLifecycleLog');
+            const ring = Array.isArray(store.popupLifecycleLog) ? store.popupLifecycleLog : [];
+            ring.push(...entries.slice(0, 40));
+            await browser.storage.local.set({ popupLifecycleLog: ring.slice(-200) });
+          }
+          await appendDebugInfoSafely('Popup lifecycle', payload);
         } catch (_) {}
         sendResponse({ success: true });
         return;

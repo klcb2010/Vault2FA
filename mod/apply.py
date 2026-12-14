@@ -792,23 +792,66 @@ if POPUP_DEFER_MARK not in popup_html_source:
     patch("popup/popup.html", popup_blocking_scripts,
         POPUP_DEFER_MARK + '\n<script src="popup-bootstrap.js"></script>')
 
-# Persist popup lifecycle events into the background debug log so a popup that
-# closes within milliseconds still leaves a trace.
+# Persist popup lifecycle events into a dedicated ring buffer that does not
+# depend on the debug switch, so a first click that never opened a panel still
+# leaves evidence. The entries are appended to the exported debug log too.
+POPUP_LIFECYCLE_KEY = "popupLifecycleLog"
+popup_lifecycle_case = """      case 'logPopupLifecycle': {
+        try {
+          const payload = (message && message.payload) || {};
+          const entries = Array.isArray(payload.entries)
+            ? payload.entries.filter(entry => entry && typeof entry === 'object')
+            : [];
+          if(entries.length){
+            const store = await browser.storage.local.get('popupLifecycleLog');
+            const ring = Array.isArray(store.popupLifecycleLog) ? store.popupLifecycleLog : [];
+            ring.push(...entries.slice(0, 40));
+            await browser.storage.local.set({ popupLifecycleLog: ring.slice(-200) });
+          }
+          await appendDebugInfoSafely('Popup lifecycle', payload);
+        } catch (_) {}
+        sendResponse({ success: true });
+        return;
+      }
+"""
 background_file = ROOT / "background/background.js"
 background_source = background_file.read_text(encoding="utf-8")
-if "logPopupLifecycle" not in background_source:
+if "'logPopupLifecycle': {" not in background_source:
     patch("background/background.js",
         """    switch(message.action){
       case 'getAccounts': {""",
-        """    switch(message.action){
-      case 'logPopupLifecycle': {
+        "    switch(message.action){\n" + popup_lifecycle_case + "      case 'getAccounts': {")
+elif "popupLifecycleLog: ring.slice(-200)" not in background_source:
+    patch("background/background.js",
+        """      case 'logPopupLifecycle': {
         try {
           await appendDebugInfo('Popup lifecycle', (message && message.payload) || {});
         } catch (_) {}
         sendResponse({ success: true });
         return;
       }
-      case 'getAccounts': {""")
+""",
+        popup_lifecycle_case)
+
+# Attach the popup lifecycle ring buffer to the exported debug log.
+patch("background/debug.js",
+    """async function getDebugLogText(){
+  const result = await browser.storage.local.get(DEBUG_LOG_KEY);
+  return String(result[DEBUG_LOG_KEY] || '');
+}""",
+    """async function getDebugLogText(){
+  const result = await browser.storage.local.get([DEBUG_LOG_KEY, 'popupLifecycleLog']);
+  const text = String(result[DEBUG_LOG_KEY] || '');
+  const lifecycle = Array.isArray(result.popupLifecycleLog) ? result.popupLifecycleLog : [];
+  if(!lifecycle.length) return text;
+  const lines = lifecycle.map(entry => {
+    try { return '[popup-lifecycle] ' + JSON.stringify(entry); }
+    catch(_) { return '[popup-lifecycle] <unserializable>'; }
+  });
+  return text + (text ? '\\n' : '')
+    + '--- popup lifecycle (recorded regardless of the debug switch) ---\\n'
+    + lines.join('\\n') + '\\n';
+}""")
 
 # HTTP time sources answer with 204 directly, but a redirect must not abort the
 # sample: follow it instead of failing the request.
