@@ -145,6 +145,8 @@ const POPUP_FALLBACK = {
   "clockSyncFailed": "Failed",
   "clockSyncInProgress": "Syncing clock…",
   "clockSyncActionFailed": "Could not update clock sync. Try again.",
+  "clockSyncPermissionRequired": "Allow Vault2FA to access the selected time sources when Firefox asks, then sync again.",
+  "clockSyncPermissionDenied": "Website access was not granted. Clock sync cannot contact the selected time sources.",
   "clockSyncSettingsSaved": "Clock sync settings saved",
   "clockSyncOffsetCleared": "Clock offset cleared",
   "settingPermissionTitle": "Permission",
@@ -1827,6 +1829,24 @@ byId('settingsMenu').addEventListener('click', e => {
   const entry = e.target.closest('[data-settings-section]');
   if(entry) showSettingsSection(entry.dataset.settingsSection);
 });
+async function requestClockSyncHostPermissions(sources){
+  const origins = [...new Set(sources.map(source => ({
+    google: 'https://www.google.com/*',
+    cloudflare: 'https://cp.cloudflare.com/*',
+  })[source]).filter(Boolean))];
+  if(!origins.length) return true;
+  const granted = await browser.permissions.contains({ origins });
+  if(granted) return true;
+  showClockSyncError('clockSyncPermissionRequired');
+  // Must be invoked directly from the settings form's user gesture.
+  const accepted = await browser.permissions.request({ origins });
+  if(!accepted){
+    showClockSyncError('clockSyncPermissionDenied');
+    return false;
+  }
+  return browser.permissions.contains({ origins });
+}
+
 byId('clockSyncForm').addEventListener('submit', async e => {
   e.preventDefault();
   if(clockSyncBusy) return;
@@ -1837,6 +1857,10 @@ byId('clockSyncForm').addEventListener('submit', async e => {
   setClockSyncBusy(true);
   if(syncNow) byId('clockSyncMeta').textContent = t('clockSyncInProgress');
   try {
+    if(settings.enabled || syncNow){
+      const granted = await requestClockSyncHostPermissions(settings.sources);
+      if(!granted) return;
+    }
     if(!syncNow || JSON.stringify(settings) !== JSON.stringify(clockSyncSettings)){
       const saved = await sendMessage({ action: 'saveClockSyncSettings', settings });
       showClockSyncSettings(saved.settings);
