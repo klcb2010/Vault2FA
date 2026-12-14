@@ -233,6 +233,7 @@ const OTP_CLOCK_SYNC_ALARM = 'vault2fa-clock-sync';
 const OTP_CLOCK_SYNC_INTERVAL_MS = 6 * 60 * 60 * 1000;
 let otpClockOffsetSeconds = 0;
 let otpClockLastSyncedAt = 0;
+let otpClockLastSyncResult = null;
 
 function getOtpClockOffsetSeconds(){
   return Number.isFinite(otpClockOffsetSeconds) ? otpClockOffsetSeconds : 0;
@@ -373,7 +374,6 @@ async function performOtpClockSync(){
 
 let otpClockSyncPromise = null;
 let otpClockLastAttemptAt = 0;
-let otpClockLastSyncResult = null;
 const OTP_CLOCK_SYNC_RETRY_COOLDOWN_MS = 2 * 60 * 1000;
 
 function syncOtpClockWithGoogle(){
