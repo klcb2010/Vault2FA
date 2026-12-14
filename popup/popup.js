@@ -2172,8 +2172,16 @@ byId('list').addEventListener('click', async e => {
     if(!acc) return;
     if(!guardVaultUnlocked()) return;
     try {
-      await fillAccountInActiveTab(acc);
-      toast(t('autofillSuccess'));
+      const fillResult = await fillAccountInActiveTab(acc);
+      if(fillResult && fillResult.deferred){
+        if(acc.type === 'hotp') await refreshDisplayCodes();
+        const pendingInfo = getDisplayCode(acc);
+        const pendingCode = (pendingInfo && pendingInfo.code) || '';
+        if(pendingCode){ try { await navigator.clipboard.writeText(pendingCode); } catch(_) {} }
+        toast(t('autofillDeferred'));
+      } else {
+        toast(t('autofillSuccess'));
+      }
     } catch(err) {
       if(acc.type === 'hotp') await refreshDisplayCodes();
       const info = getDisplayCode(acc);

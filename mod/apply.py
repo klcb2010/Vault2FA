@@ -435,16 +435,51 @@ new_click = """  const codeEl = e.target.closest('.otp-code');
     }
   }"""
 
+# v3 also supports the deferred fill: when the page has no OTP field yet (or the
+# popup cannot tell which one it is), the code is remembered in the page and
+# filled as soon as the user clicks/focuses the page's input.
+no_click_v3 = """  const codeEl = e.target.closest('.otp-code');
+  if(codeEl){
+    const card = codeEl.closest('.card');
+    const acc = accounts.find(a => String(a.id) === card.dataset.id);
+    if(!acc) return;
+    if(!guardVaultUnlocked()) return;
+    try {
+      const fillResult = await fillAccountInActiveTab(acc);
+      if(fillResult && fillResult.deferred){
+        if(acc.type === 'hotp') await refreshDisplayCodes();
+        const pendingInfo = getDisplayCode(acc);
+        const pendingCode = (pendingInfo && pendingInfo.code) || '';
+        if(pendingCode){ try { await navigator.clipboard.writeText(pendingCode); } catch(_) {} }
+        toast(t('autofillDeferred'));
+      } else {
+        toast(t('autofillSuccess'));
+      }
+    } catch(err) {
+      if(acc.type === 'hotp') await refreshDisplayCodes();
+      const info = getDisplayCode(acc);
+      const code = (info && info.code) || '';
+      if(code) await navigator.clipboard.writeText(code);
+      const fillError = String(err && err.message || '');
+      const fillToast = code
+        ? (fillError === 'NO_OTP_INPUT' ? t('noOtpInputCopied') : (fillError || t('noOtpInputCopied')))
+        : (fillError === 'NO_OTP_INPUT' ? t('noOtpInput') : (fillError || t('noOtpInput')));
+      toast(fillToast);
+    }
+  }"""
+
 popup_click_path = ROOT / "popup/popup.js"
 popup_click_source = popup_click_path.read_text(encoding="utf-8")
-if new_click not in popup_click_source:
-    if old_click in popup_click_source:
-        popup_click_source = popup_click_source.replace(old_click, new_click, 1)
-    elif old_click_v1 in popup_click_source:
-        popup_click_source = popup_click_source.replace(old_click_v1, new_click, 1)
-    else:
+if no_click_v3 not in popup_click_source:
+    replaced = False
+    for candidate in (new_click, old_click_v1, old_click):
+        if candidate and candidate in popup_click_source:
+            popup_click_source = popup_click_source.replace(candidate, no_click_v3, 1)
+            popup_click_path.write_text(popup_click_source, encoding="utf-8")
+            replaced = True
+            break
+    if not replaced:
         raise SystemExit("[mod] click handler anchor not found")
-    popup_click_path.write_text(popup_click_source, encoding="utf-8")
 
 # Put the site filter in its own first-level settings page, next to Permissions.
 patch("popup/popup.html",
@@ -636,8 +671,9 @@ if 'data-settings-section="clockSync"' not in popup_html_current:
 # remembered by the right-click menu. Opening the action popup takes focus out
 # of the page, so the plain "toolbar icon -> tap a card" flow has neither and
 # always failed with NO_OTP_INPUT (the popup then showed "未找到输入框" because it
-# fell back to copying the code). Add a page-wide OTP input lookup as a last
-# resort and remember the last focused editable input.
+# fell back to copying the code). Add a page-wide OTP input lookup, remember
+# the last focused editable input, and as a last resort remember the code and
+# fill it once the user clicks/focuses an input on the page.
 AUTOFILL_UPSTREAM_LISTENER = """    browserApi.runtime.onMessage.addListener((message) => {
       if(!message || message.action !== 'openAutofillPopupHere') return false;
       const input = isSupportedTextInput(state.lastContextInput) && state.lastContextInput.isConnected
@@ -676,7 +712,9 @@ AUTOFILL_OLD_LISTENER = """    browserApi.runtime.onMessage.addListener((message
       return false;
     });"""
 
-AUTOFILL_NEW_LISTENER = """    browserApi.runtime.onMessage.addListener((message, sender, sendResponse) => {
+# v2 (builds up to 2.10.0.40) only looked for an input immediately and threw
+# NO_OTP_INPUT otherwise; kept here so an already-patched copy gets upgraded.
+AUTOFILL_V40_LISTENER = """    browserApi.runtime.onMessage.addListener((message, sender, sendResponse) => {
       if(message && message.action === 'fillOtpFromPopup'){
         (async () => {
           const activeInput = document.activeElement;
@@ -706,11 +744,44 @@ AUTOFILL_NEW_LISTENER = """    browserApi.runtime.onMessage.addListener((message
       return false;
     });"""
 
-autofill_path = ROOT / "autofill/autofill-content.js"
-autofill_source = autofill_path.read_text(encoding="utf-8")
+AUTOFILL_NEW_LISTENER = """    browserApi.runtime.onMessage.addListener((message, sender, sendResponse) => {
+      if(message && message.action === 'fillOtpFromPopup'){
+        (async () => {
+          const response = await browserApi.runtime.sendMessage({
+            action:'generateCodeForAutofillById',
+            id:String(message.accountId || ''),
+            hostname:window.location.hostname || ''
+          });
+          if(!response || response.success === false || !response.code) throw new Error((response && response.error) || 'CODE_GENERATION_FAILED');
+          const activeInput = document.activeElement;
+          let input = isSupportedTextInput(activeInput)
+            ? activeInput
+            : (isSupportedTextInput(state.lastContextInput) && state.lastContextInput.isConnected ? state.lastContextInput : null);
+          if(!isSupportedTextInput(input)) input = findFillableOtpInput();
+          if(!isSupportedTextInput(input)){
+            state.pendingOtp = {
+              code: response.code,
+              accountId: String(message.accountId || ''),
+              expiresAt: Date.now() + Math.min(180000, Math.max(1, Number(response.remaining || 0)) * 1000)
+            };
+            browserApi.runtime.sendMessage({ action:'appendDebugInfo', message:'Autofill popup fill diagnostic', context:{ result:'deferred', hostname:window.location.hostname || '' } }).catch(() => {});
+            return { success:true, deferred:true };
+          }
+          browserApi.runtime.sendMessage({ action:'appendDebugInfo', message:'Autofill popup fill diagnostic', context:{ result:'filled', field:String(input.name || input.id || input.className || '').slice(0, 40), placeholder:String(input.getAttribute('placeholder') || '').slice(0, 20), type:String(input.type || '') } }).catch(() => {});
+          fillValueIntoInput(input, response.code);
+          return { success:true };
+        })().then(sendResponse).catch(err => sendResponse({ success:false, error:err && err.message ? err.message : String(err) }));
+        return true;
+      }
+      if(!message || message.action !== 'openAutofillPopupHere') return false;
+      const input = isSupportedTextInput(state.lastContextInput) && state.lastContextInput.isConnected
+        ? state.lastContextInput
+        : document.activeElement;
+      showAutofillForInput(input).catch(() => hideDropdown());
+      return false;
+    });"""
 
-if "function findFillableOtpInput()" not in autofill_source:
-    find_helper = """  // Find the page's OTP field when no focused/remembered input is usable.
+FIND_V40 = """  // Find the page's OTP field when no focused/remembered input is usable.
   function findFillableOtpInput(){
     const candidates = [];
     for(const el of document.querySelectorAll('input, textarea')){
@@ -726,37 +797,141 @@ if "function findFillableOtpInput()" not in autofill_source:
     return null;
   }
 """
-    if "  function ensureDropdown(){" not in autofill_source:
-        raise SystemExit("[mod] autofill ensureDropdown anchor not found")
-    autofill_source = autofill_source.replace("  function ensureDropdown(){", find_helper + "  function ensureDropdown(){", 1)
 
-if AUTOFILL_UPSTREAM_LISTENER in autofill_source:
-    autofill_source = autofill_source.replace(AUTOFILL_UPSTREAM_LISTENER, AUTOFILL_NEW_LISTENER, 1)
-elif AUTOFILL_OLD_LISTENER in autofill_source:
-    autofill_source = autofill_source.replace(AUTOFILL_OLD_LISTENER, AUTOFILL_NEW_LISTENER, 1)
-elif AUTOFILL_NEW_LISTENER in autofill_source:
-    pass
-else:
-    raise SystemExit("[mod] autofill message listener anchor not found")
+FIND_NEW = """  // Find the page's OTP field when no focused/remembered input is usable.
+  function looksLikeSearchInput(el){
+    if(String(el.type || '').toLowerCase() === 'search') return true;
+    if(String(el.getAttribute('role') || '').toLowerCase() === 'searchbox') return true;
+    const parts = [el.name, el.id, el.className, el.getAttribute('aria-label'), el.getAttribute('placeholder')]
+      .filter(Boolean).join(' ').toLowerCase();
+    return parts.includes('search');
+  }
+  function findFillableOtpInput(){
+    const candidates = [];
+    for(const el of document.querySelectorAll('input, textarea')){
+      if(!isSupportedTextInput(el) || !el.isConnected) continue;
+      if(el.getClientRects().length === 0) continue;
+      const style = window.getComputedStyle(el);
+      if(style && (style.display === 'none' || style.visibility === 'hidden')) continue;
+      candidates.push(el);
+    }
+    const labeled = candidates.find(el => isOtpInput(el));
+    if(labeled) return labeled;
+    const nonSearch = candidates.filter(el => !looksLikeSearchInput(el));
+    if(nonSearch.length === 1) return nonSearch[0];
+    const shortCode = nonSearch.filter(el => {
+      const mode = String(el.getAttribute('inputmode') || '').toLowerCase();
+      const max = Number(el.getAttribute('maxlength') || el.maxLength || 0);
+      return mode === 'numeric' || (max >= 4 && max <= 8);
+    });
+    if(shortCode.length === 1) return shortCode[0];
+    if(candidates.length === 1) return candidates[0];
+    return null;
+  }
+  function fillValueIntoInput(input, code){
+    input.focus();
+    setNativeInputValue(input, code);
+    fireInputEvents(input);
+    // React-controlled fields sometimes reset right after focus; retry once.
+    setTimeout(() => {
+      try {
+        if(input.isConnected && input.value !== code){
+          setNativeInputValue(input, code);
+          fireInputEvents(input);
+        }
+      } catch(_) {}
+    }, 90);
+  }
+  async function applyPendingOtp(input){
+    const pending = state.pendingOtp;
+    if(!pending || !isSupportedTextInput(input)) return false;
+    state.pendingOtp = null;
+    let code = '';
+    if(Date.now() <= pending.expiresAt){
+      code = pending.code;
+    } else if(pending.accountId){
+      try {
+        const response = await browserApi.runtime.sendMessage({
+          action:'generateCodeForAutofillById',
+          id:String(pending.accountId || ''),
+          hostname:window.location.hostname || ''
+        });
+        if(response && response.code) code = response.code;
+      } catch(_) {}
+    }
+    if(!code) return false;
+    browserApi.runtime.sendMessage({ action:'appendDebugInfo', message:'Autofill deferred fill', context:{ result:'filled', field:String(input.name || input.id || input.className || '').slice(0, 40), placeholder:String(input.getAttribute('placeholder') || '').slice(0, 20) } }).catch(() => {});
+    fillValueIntoInput(input, code);
+    return true;
+  }
+"""
 
-autofill_path.write_text(autofill_source, encoding="utf-8")
-
-patch("autofill/autofill-content.js",
-    """  async function onFocusIn(event){
+FOCUS_UPSTREAM = """  async function onFocusIn(event){
     await preferencesReady.catch(() => {});
     const input = event.target;
     if(isInsideDropdown(input) || !isOtpInput(input)) return;
     await showAutofillForInput(input);
-  }""",
-    """  async function onFocusIn(event){
+  }"""
+
+FOCUS_V40 = """  async function onFocusIn(event){
     await preferencesReady.catch(() => {});
     const input = event.target;
     if(isInsideDropdown(input)) return;
     if(isSupportedTextInput(input)) state.lastContextInput = input;
     if(!isOtpInput(input)) return;
     await showAutofillForInput(input);
-  }""")
+  }"""
 
+FOCUS_NEW = """  async function onFocusIn(event){
+    await preferencesReady.catch(() => {});
+    const input = event.target;
+    if(isInsideDropdown(input)) return;
+    if(isSupportedTextInput(input)) state.lastContextInput = input;
+    if(await applyPendingOtp(input)) return;
+    if(!isOtpInput(input)) return;
+    await showAutofillForInput(input);
+  }"""
+
+autofill_path = ROOT / "autofill/autofill-content.js"
+autofill_source = autofill_path.read_text(encoding="utf-8")
+
+if FIND_NEW in autofill_source:
+    pass
+elif FIND_V40 in autofill_source:
+    autofill_source = autofill_source.replace(FIND_V40, FIND_NEW, 1)
+elif "  function ensureDropdown(){" in autofill_source:
+    autofill_source = autofill_source.replace("  function ensureDropdown(){", FIND_NEW + "  function ensureDropdown(){", 1)
+else:
+    raise SystemExit("[mod] autofill ensureDropdown anchor not found")
+
+if AUTOFILL_NEW_LISTENER in autofill_source:
+    pass
+elif AUTOFILL_V40_LISTENER in autofill_source:
+    autofill_source = autofill_source.replace(AUTOFILL_V40_LISTENER, AUTOFILL_NEW_LISTENER, 1)
+elif AUTOFILL_OLD_LISTENER in autofill_source:
+    autofill_source = autofill_source.replace(AUTOFILL_OLD_LISTENER, AUTOFILL_NEW_LISTENER, 1)
+elif AUTOFILL_UPSTREAM_LISTENER in autofill_source:
+    autofill_source = autofill_source.replace(AUTOFILL_UPSTREAM_LISTENER, AUTOFILL_NEW_LISTENER, 1)
+else:
+    raise SystemExit("[mod] autofill message listener anchor not found")
+
+if FOCUS_NEW in autofill_source:
+    pass
+elif FOCUS_V40 in autofill_source:
+    autofill_source = autofill_source.replace(FOCUS_V40, FOCUS_NEW, 1)
+elif FOCUS_UPSTREAM in autofill_source:
+    autofill_source = autofill_source.replace(FOCUS_UPSTREAM, FOCUS_NEW, 1)
+else:
+    raise SystemExit("[mod] autofill onFocusIn anchor not found")
+
+autofill_path.write_text(autofill_source, encoding="utf-8")
+
+patch("autofill/autofill-content.js",
+    """    lastContextInput: null,
+  };""",
+    """    lastContextInput: null,
+    pendingOtp: null,
+  };""")
 
 # Keep local UI strings stable across clean upstream release syncs.
 def set_lang_entries(relative, entries):
@@ -792,6 +967,7 @@ set_lang_entries("locales/zh-CN.lang", {
     "noWebsiteMatchTitle": "当前网站没有匹配的验证码",
     "noWebsiteMatchSub": "已录入验证码的站点：{sites}",
     "autofillSuccess": "已自动填入验证码",
+    "autofillDeferred": "已复制验证码，点击网页输入框即可自动填入",
     "noOtpInput": "当前网页没有可填入的输入框",
     "noOtpInputCopied": "未找到输入框，验证码已复制",
     "noActiveTab": "无法获取当前网页",
@@ -805,6 +981,7 @@ set_lang_entries("locales/en-US.lang", {
     "noWebsiteMatchTitle": "No codes match this website",
     "noWebsiteMatchSub": "Sites with saved codes: {sites}",
     "autofillSuccess": "Verification code filled automatically",
+    "autofillDeferred": "Code copied; click the input field on the page to fill it automatically",
     "noOtpInput": "No suitable input field found on the current page",
     "noOtpInputCopied": "No input field found; code copied instead",
     "noActiveTab": "Unable to access the current tab",

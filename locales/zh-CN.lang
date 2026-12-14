@@ -204,6 +204,7 @@ noOtpInput=当前网页没有可填入的输入框
 noOtpInputCopied=未找到输入框，验证码已复制
 noActiveTab=无法获取当前网页
 
+autofillDeferred=已复制验证码，点击网页输入框即可自动填入
 [qr-scanner]
 title=Vault <em>2FA</em> — 二维码扫描
 dzTitle=将二维码图片拖到这里

@@ -17,6 +17,7 @@
     unlockError: '',
     repositionFrame: null,
     lastContextInput: null,
+    pendingOtp: null,
   };
   const OTP_HINTS = ['otp','2fa','totp','token','code','verification','authenticator','mfa','one-time','one time','two-factor','2-step','two step'];
   const DEFAULT_LOCALE_ID = window.Vault2FALocales ? window.Vault2FALocales.DEFAULT_LOCALE_ID : 'en-US';
@@ -103,6 +104,13 @@
     return OTP_HINTS.some(token => labelText.includes(token));
   }
   // Find the page's OTP field when no focused/remembered input is usable.
+  function looksLikeSearchInput(el){
+    if(String(el.type || '').toLowerCase() === 'search') return true;
+    if(String(el.getAttribute('role') || '').toLowerCase() === 'searchbox') return true;
+    const parts = [el.name, el.id, el.className, el.getAttribute('aria-label'), el.getAttribute('placeholder')]
+      .filter(Boolean).join(' ').toLowerCase();
+    return parts.includes('search');
+  }
   function findFillableOtpInput(){
     const candidates = [];
     for(const el of document.querySelectorAll('input, textarea')){
@@ -114,8 +122,52 @@
     }
     const labeled = candidates.find(el => isOtpInput(el));
     if(labeled) return labeled;
+    const nonSearch = candidates.filter(el => !looksLikeSearchInput(el));
+    if(nonSearch.length === 1) return nonSearch[0];
+    const shortCode = nonSearch.filter(el => {
+      const mode = String(el.getAttribute('inputmode') || '').toLowerCase();
+      const max = Number(el.getAttribute('maxlength') || el.maxLength || 0);
+      return mode === 'numeric' || (max >= 4 && max <= 8);
+    });
+    if(shortCode.length === 1) return shortCode[0];
     if(candidates.length === 1) return candidates[0];
     return null;
+  }
+  function fillValueIntoInput(input, code){
+    input.focus();
+    setNativeInputValue(input, code);
+    fireInputEvents(input);
+    // React-controlled fields sometimes reset right after focus; retry once.
+    setTimeout(() => {
+      try {
+        if(input.isConnected && input.value !== code){
+          setNativeInputValue(input, code);
+          fireInputEvents(input);
+        }
+      } catch(_) {}
+    }, 90);
+  }
+  async function applyPendingOtp(input){
+    const pending = state.pendingOtp;
+    if(!pending || !isSupportedTextInput(input)) return false;
+    state.pendingOtp = null;
+    let code = '';
+    if(Date.now() <= pending.expiresAt){
+      code = pending.code;
+    } else if(pending.accountId){
+      try {
+        const response = await browserApi.runtime.sendMessage({
+          action:'generateCodeForAutofillById',
+          id:String(pending.accountId || ''),
+          hostname:window.location.hostname || ''
+        });
+        if(response && response.code) code = response.code;
+      } catch(_) {}
+    }
+    if(!code) return false;
+    browserApi.runtime.sendMessage({ action:'appendDebugInfo', message:'Autofill deferred fill', context:{ result:'filled', field:String(input.name || input.id || input.className || '').slice(0, 40), placeholder:String(input.getAttribute('placeholder') || '').slice(0, 20) } }).catch(() => {});
+    fillValueIntoInput(input, code);
+    return true;
   }
   function ensureDropdown(){
     if(state.dropdown) return state.dropdown;
@@ -438,6 +490,7 @@
     const input = event.target;
     if(isInsideDropdown(input)) return;
     if(isSupportedTextInput(input)) state.lastContextInput = input;
+    if(await applyPendingOtp(input)) return;
     if(!isOtpInput(input)) return;
     await showAutofillForInput(input);
   }
@@ -468,21 +521,28 @@
     browserApi.runtime.onMessage.addListener((message, sender, sendResponse) => {
       if(message && message.action === 'fillOtpFromPopup'){
         (async () => {
-          const activeInput = document.activeElement;
-          let input = isSupportedTextInput(activeInput)
-            ? activeInput
-            : (isSupportedTextInput(state.lastContextInput) && state.lastContextInput.isConnected ? state.lastContextInput : null);
-          if(!isSupportedTextInput(input)) input = findFillableOtpInput();
-          if(!isSupportedTextInput(input)) throw new Error('NO_OTP_INPUT');
           const response = await browserApi.runtime.sendMessage({
             action:'generateCodeForAutofillById',
             id:String(message.accountId || ''),
             hostname:window.location.hostname || ''
           });
           if(!response || response.success === false || !response.code) throw new Error((response && response.error) || 'CODE_GENERATION_FAILED');
-          input.focus();
-          setNativeInputValue(input, response.code);
-          fireInputEvents(input);
+          const activeInput = document.activeElement;
+          let input = isSupportedTextInput(activeInput)
+            ? activeInput
+            : (isSupportedTextInput(state.lastContextInput) && state.lastContextInput.isConnected ? state.lastContextInput : null);
+          if(!isSupportedTextInput(input)) input = findFillableOtpInput();
+          if(!isSupportedTextInput(input)){
+            state.pendingOtp = {
+              code: response.code,
+              accountId: String(message.accountId || ''),
+              expiresAt: Date.now() + Math.min(180000, Math.max(1, Number(response.remaining || 0)) * 1000)
+            };
+            browserApi.runtime.sendMessage({ action:'appendDebugInfo', message:'Autofill popup fill diagnostic', context:{ result:'deferred', hostname:window.location.hostname || '' } }).catch(() => {});
+            return { success:true, deferred:true };
+          }
+          browserApi.runtime.sendMessage({ action:'appendDebugInfo', message:'Autofill popup fill diagnostic', context:{ result:'filled', field:String(input.name || input.id || input.className || '').slice(0, 40), placeholder:String(input.getAttribute('placeholder') || '').slice(0, 20), type:String(input.type || '') } }).catch(() => {});
+          fillValueIntoInput(input, response.code);
           return { success:true };
         })().then(sendResponse).catch(err => sendResponse({ success:false, error:err && err.message ? err.message : String(err) }));
         return true;
