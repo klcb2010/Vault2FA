@@ -320,7 +320,8 @@ browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
         const accounts = await getLocalAccounts();
         const byId = new Map(accounts.map(acc => [String(acc.id || ''), acc]));
         const items = [];
-        const timestamp = await getClockSyncTimestamp();
+        const clockInfo = await getClockSyncTimestampInfo();
+        const timestamp = clockInfo.timestamp;
         for(const id of ids){
           if(!idSet.has(id)) continue;
           const account = byId.get(id);
@@ -338,6 +339,10 @@ browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
               period: item.period,
               remaining: item.remaining,
               nextRefreshAt: item.nextRefreshAt,
+              offsetSource: clockInfo.offsetSource,
+              offsetMs: clockInfo.offsetMs,
+              clockSyncLastAt: clockInfo.lastSyncAt,
+              clockSyncLastResult: clockInfo.lastSyncResult,
             });
           }
         }
