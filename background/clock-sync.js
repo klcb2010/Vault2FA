@@ -60,6 +60,30 @@ async function getClockSyncTimestamp(){
   return Date.now() + (Number.isFinite(offsetMs) ? offsetMs : 0);
 }
 
+// Compatibility bridge for the local OTP display/autofill code.
+// Clock synchronization is optional: OTP generation must never wait on an
+// undefined readiness promise or fail when a time source is unreachable.
+const otpClockOffsetReady = Promise.resolve();
+
+async function ensureOtpClockSyncFresh(){
+  const { settings, state } = await getClockSyncInfo();
+  if(settings.enabled && nextClockSyncAt(settings, state, Date.now()) <= Date.now()){
+    await runClockSync('otp');
+  }
+}
+
+async function getClockSyncTimestampInfo(){
+  const { state } = await getClockSyncInfo();
+  const offsetMs = Number.isFinite(state.offsetMs) ? state.offsetMs : 0;
+  return {
+    timestamp: Date.now() + offsetMs,
+    offsetMs,
+    offsetSource: Number.isFinite(state.offsetMs) && state.lastSyncResult === 'success' ? 'network-sync' : 'system-clock',
+    clockSyncLastAt: state.lastSyncAt,
+    clockSyncLastResult: state.lastSyncResult,
+  };
+}
+
 function nextClockSyncAt(settings, state, now){
   // A wall clock jump backwards must not postpone the next attempt indefinitely.
   if(!Number.isFinite(state.lastSyncAt) || state.lastSyncAt > now) return now;
