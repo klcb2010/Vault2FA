@@ -15,6 +15,7 @@ on:
       - "popup/popup.js"
       - "popup/popup.css"
       - "mod/apply.py"
+      - "mod/clock-sync.js"
       - ".github/workflows/upstream-release-sync.yml"
   schedule:
     - cron: "0 */6 * * *"
