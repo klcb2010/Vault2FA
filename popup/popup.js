@@ -2577,6 +2577,14 @@ byId('btnDownloadDebug').addEventListener('click', async () => {
 byId('btnUnlock').addEventListener('click', () => unlockWithInput('unlockPassphrase', 'unlockErr'));
 byId('unlockPassphrase').addEventListener('keydown', e => { if(e.key === 'Enter') unlockWithInput('unlockPassphrase', 'unlockErr'); });
 
+// Paint the popup synchronously on the first toolbar click. Do not leave the
+// browser popup blank while storage, locale files, or secondary settings load.
+try {
+  render();
+} catch(err) {
+  console.error('Initial popup render failed', err);
+}
+
 boot().catch(err => {
   console.error(err);
   toast(t('popupLoadFailed') + ': ' + (err && err.message ? err.message : String(err)));
