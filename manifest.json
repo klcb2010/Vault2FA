@@ -67,8 +67,7 @@
     }
   },
   "host_permissions": [
-    "https://www.google.com/*",
-    "https://cp.cloudflare.com/*"
+    "<all_urls>"
   ],
   "content_scripts": []
 }

@@ -411,13 +411,28 @@ import json
 manifest_path = ROOT / "manifest.json"
 manifest_data = json.loads(manifest_path.read_text(encoding="utf-8"))
 clock_origins = ["https://www.google.com/*", "https://cp.cloudflare.com/*"]
-existing_hosts = manifest_data.get("host_permissions", [])
-manifest_data["host_permissions"] = list(dict.fromkeys(
-    [host for host in existing_hosts if host != "<all_urls>" and host not in clock_origins]
-    + clock_origins
-))
+# Keep the upstream-wide host permission. WebDAV talks to an arbitrary
+# user-supplied server and autofill injects into arbitrary pages; narrowing
+# this to the two clock hosts made every WebDAV request fail with
+# "NetworkError when attempting to fetch resource." (and broke autofill).
+# Clock requests are covered by <all_urls> as well.
+manifest_data["host_permissions"] = ["<all_urls>"]
 manifest_data.pop("optional_host_permissions", None)
 manifest_path.write_text(json.dumps(manifest_data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+# An in-place extension update never re-grants host permissions, so ask for the
+# wide permission from the WebDAV login click (first await = user gesture kept)
+# before the background performs the request.
+patch("popup/popup.js",
+    """byId('btnLoginWebdav').addEventListener('click', async () => {
+  const errEl = byId('syncErr'); errEl.style.display = 'none';
+  try {
+    const resp = await sendMessage({ action:'loginWebdav', settings:{""",
+    """byId('btnLoginWebdav').addEventListener('click', async () => {
+  const errEl = byId('syncErr'); errEl.style.display = 'none';
+  try {
+    try { await browser.permissions.request({ origins: ['<all_urls>'] }); } catch(_) {}
+    const resp = await sendMessage({ action:'loginWebdav', settings:{""")
 
 # Clock host permissions must be re-requested on demand. A host permission
 # declared in manifest.json is granted automatically only on a fresh install;

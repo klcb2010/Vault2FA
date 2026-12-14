@@ -2256,6 +2256,7 @@ byId('btnSaveEdit').addEventListener('click', async () => {
 byId('btnLoginWebdav').addEventListener('click', async () => {
   const errEl = byId('syncErr'); errEl.style.display = 'none';
   try {
+    try { await browser.permissions.request({ origins: ['<all_urls>'] }); } catch(_) {}
     const resp = await sendMessage({ action:'loginWebdav', settings:{
       url: byId('webdavUrl').value.trim(),
       username: byId('webdavUsername').value.trim(),
