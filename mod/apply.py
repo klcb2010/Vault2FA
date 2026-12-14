@@ -464,7 +464,7 @@ patch("popup/popup.js",
     cloudflare: 'https://cp.cloudflare.com/*',
   })[source]).filter(Boolean))];
   if(!origins.length) return true;
-  if(await browser.permissions.contains({ origins })) return true;
+  // Call request before any await so Firefox sees the active form-submit gesture.
   showClockSyncError('clockSyncPermissionRequired');
   const accepted = await browser.permissions.request({ origins });
   if(!accepted){
