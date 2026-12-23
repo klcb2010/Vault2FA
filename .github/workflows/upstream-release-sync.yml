@@ -1,4 +1,4 @@
-name: Upstream release sync
+name: Local build and release
 
 on:
   push:
@@ -17,8 +17,6 @@ on:
       - "mod/apply.py"
       - "mod/clock-sync.js"
       - ".github/workflows/upstream-release-sync.yml"
-  schedule:
-    - cron: "0 */6 * * *"
   workflow_dispatch:
 
 permissions:
@@ -29,65 +27,13 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  sync-and-release:
+  package-and-release:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
           ref: main
           fetch-depth: 0
-
-      - name: Sync new upstream release while preserving local mods
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          git remote add upstream https://github.com/DrJason33564/Vault2FA.git
-          git fetch upstream --tags --prune
-
-          upstream_latest="$(gh api repos/DrJason33564/Vault2FA/releases/latest --jq .tag_name)"
-          previous="$(cat mod/upstream-release.txt 2>/dev/null || true)"
-          echo "Latest upstream=$upstream_latest Previous=$previous"
-
-          if [[ -n "$upstream_latest" && "$upstream_latest" != "$previous" ]]; then
-            backup="$(mktemp -d)"
-            cp -a mod "$backup/mod"
-            [[ ! -d .github/workflows ]] || cp -a .github/workflows "$backup/workflows"
-            [[ ! -d .github/actions ]] || cp -a .github/actions "$backup/actions"
-            [[ ! -f README.md ]] || cp README.md "$backup/README.md"
-            [[ ! -f README.EN.md ]] || cp README.EN.md "$backup/README.EN.md"
-
-            git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' merge --no-edit -X ours "$upstream_latest"
-
-            rm -rf mod
-            cp -a "$backup/mod" mod
-            if [[ -d "$backup/workflows" ]]; then
-              rm -rf .github/workflows
-              mkdir -p .github
-              cp -a "$backup/workflows" .github/workflows
-            fi
-            if [[ -d "$backup/actions" ]]; then
-              rm -rf .github/actions
-              mkdir -p .github
-              cp -a "$backup/actions" .github/actions
-            fi
-            [[ ! -f "$backup/README.md" ]] || cp "$backup/README.md" README.md
-            [[ ! -f "$backup/README.EN.md" ]] || cp "$backup/README.EN.md" README.EN.md
-
-            python3 mod/apply.py
-            printf '%s\n' "$upstream_latest" > mod/upstream-release.txt
-            git add -A
-            if ! git diff --cached --quiet; then
-              git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m "Sync upstream release $upstream_latest with local mods"
-            else
-              echo "No file changes were needed after upstream merge."
-            fi
-
-            git push origin HEAD:main
-          else
-            echo "No new upstream release. Continue to local release check."
-          fi
 
       - name: Package and publish Firefox XPI
         env:
@@ -96,7 +42,6 @@ jobs:
         run: |
           set -euo pipefail
           git fetch origin --tags
-          git fetch upstream --tags
           git checkout main
           git pull --ff-only origin main
 
@@ -129,24 +74,18 @@ jobs:
           node --check background/context-menu.js
           node --check autofill/autofill-content.js
 
-          # Resolve the latest published release tag through GitHub's redirect.
-          # The releases/latest JSON endpoint is truncated in this runner environment.
-          latest_release_url="$(curl -fsSL -o /dev/null -w '%{url_effective}' https://github.com/DrJason33564/Vault2FA/releases/latest)"
-          upstream_latest="${latest_release_url##*/}"
-          upstream_release_notes="上游版本：${upstream_latest}
-
-          上游发布说明：https://github.com/DrJason33564/Vault2FA/releases/tag/${upstream_latest}"
-          if [[ -z "$upstream_latest" ]]; then
-            echo "Cannot determine upstream release tag."
-            exit 1
+          # Build versions are derived only from this repository's latest release.
+          # Upstream is intentionally not queried or synchronized automatically.
+          last_local_tag="$(git tag --list 'v*' --sort=-version:refname | head -n 1)"
+          if [[ -n "$last_local_tag" ]]; then
+            base_version="${last_local_tag#v}"
+            base_version="${base_version%.*}"
+          else
+            base_version="$(jq -r '.version' manifest.json)"
           fi
-          if [[ -z "${upstream_release_notes//[[:space:]]/}" ]]; then
-            upstream_release_notes="上游版本：$upstream_latest
+          release_notes="本地修改构建版本。
 
-          上游未提供详细发布说明。"
-          fi
-
-          base_version="${upstream_latest#v}"
+          本版本基于 klcb2010/Vault2FA 当前 main 分支代码打包。"
           head_sha="$(git rev-parse HEAD)"
           last_local_tag="$(git tag --list "v${base_version}.*" --sort=-version:refname | head -n 1)"
 
@@ -183,13 +122,13 @@ jobs:
             echo "Release $release_tag already exists; refreshing its notes and XPI asset."
             gh release edit "$release_tag" \
               --repo klcb2010/Vault2FA \
-              --notes "$upstream_release_notes"
+              --notes "$release_notes"
           else
             gh release create "$release_tag" \
               --repo klcb2010/Vault2FA \
               --target "$head_sha" \
               --title "Vault2FA $release_tag" \
-              --notes "$upstream_release_notes"
+              --notes "$release_notes"
           fi
 
           gh release upload "$release_tag" "$GITHUB_WORKSPACE/Vault2FA.xpi" \
